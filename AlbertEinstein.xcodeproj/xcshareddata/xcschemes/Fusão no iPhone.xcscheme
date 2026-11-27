@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="2700" version="1.7">
+   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+      <BuildActionEntries>
+         <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="NO" buildForAnalyzing="YES">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BCF71F4930A5341F00676E74" BuildableName="AlbertEinstein.app" BlueprintName="AlbertEinstein" ReferencedContainer="container:AlbertEinstein.xcodeproj"/>
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES">
+      <BuildableProductRunnable runnableDebuggingMode="0">
+         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BCF71F4930A5341F00676E74" BuildableName="AlbertEinstein.app" BlueprintName="AlbertEinstein" ReferencedContainer="container:AlbertEinstein.xcodeproj"/>
+      </BuildableProductRunnable>
+      <CommandLineArguments>
+         <CommandLineArgument argument="-fusionDevelopmentStore" isEnabled="YES"/>
+         <CommandLineArgument argument="YES" isEnabled="YES"/>
+      </CommandLineArguments>
+   </LaunchAction>
+   <AnalyzeAction buildConfiguration="Debug"/>
+</Scheme>

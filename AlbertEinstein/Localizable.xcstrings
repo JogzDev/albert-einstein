@@ -1,0 +1,1116 @@
+{
+  "sourceLanguage" : "pt-BR",
+  "strings" : {
+    "%@, %@, %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@, %3$@"
+          }
+        }
+      }
+    },
+    "%@, %lld fotos" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %lld fotos"
+          }
+        }
+      }
+    },
+    "%@, 1 foto" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, 1 foto"
+          }
+        }
+      }
+    },
+    "%lld de %lld" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld de %2$lld"
+          }
+        }
+      }
+    },
+    "%lld de %lld fotos" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld de %lld fotos"
+          }
+        }
+      }
+    },
+    "%lld fotos" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fotos aguardando análise" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto aguardando análise"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos aguardando análise"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fotos analisadas" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto analisada"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos analisadas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fotos com %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto com %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos com %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fotos com você" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto com você"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos com você"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fotos em comum" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto em comum"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos em comum"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fotos já estão em outras árvores. Cada foto mora em uma árvore só." : {
+
+    },
+    "%lld fotos sem pessoas ficaram de fora." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto sem pessoas ficou de fora."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos sem pessoas ficaram de fora."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld momentos" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld momentos"
+          }
+        }
+      }
+    },
+    "%lld rostos" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld rosto"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld rostos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld rostos nesta árvore" : {
+
+    },
+    "1 momento" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 momento"
+          }
+        }
+      }
+    },
+    "1 rosto nesta árvore" : {
+
+    },
+    "A análise acontece no iPhone. Você escolhe quais fotos entram na rede." : {
+      "extractionState" : "manual"
+    },
+    "A busca pausou. Você pode retomar de onde parou." : {
+      "extractionState" : "manual"
+    },
+    "A rede já tem 30 fotos." : {
+      "extractionState" : "manual"
+    },
+    "Abre a foto em comum" : {
+      "extractionState" : "manual"
+    },
+    "Abre a foto inteira" : {
+
+    },
+    "Abre a prévia no iPhone." : {
+      "extractionState" : "manual"
+    },
+    "Abrir foto" : {
+      "extractionState" : "manual"
+    },
+    "Abrir uma árvore" : {
+      "extractionState" : "manual"
+    },
+    "Adicionar pessoa ao foco" : {
+      "extractionState" : "manual"
+    },
+    "Agora não" : {
+
+    },
+    "Ainda sem sugestões" : {
+
+    },
+    "AirPlay" : {
+      "extractionState" : "manual"
+    },
+    "Analisando as fotos da sua Galeria" : {
+      "extractionState" : "manual"
+    },
+    "Analisando as fotos escolhidas" : {
+      "extractionState" : "manual"
+    },
+    "Analisando fotos" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Analisando fotos"
+          }
+        }
+      }
+    },
+    "Apagar" : {
+
+    },
+    "Apagar %@" : {
+
+    },
+    "Apagar %@?" : {
+
+    },
+    "Apagar árvore?" : {
+
+    },
+    "Apagar pessoa" : {
+
+    },
+    "Apagar pessoa?" : {
+
+    },
+    "Apresentação pausada" : {
+      "extractionState" : "manual"
+    },
+    "Araucária" : {
+
+    },
+    "As fotos continuam nesta árvore." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As fotos continuam nesta árvore."
+          }
+        }
+      }
+    },
+    "As fotos saem do app, mas continuam na Galeria." : {
+
+    },
+    "Assunto" : {
+
+    },
+    "Busca em dia nas fotos acessíveis" : {
+      "extractionState" : "manual"
+    },
+    "Busca na fototeca" : {
+      "extractionState" : "manual"
+    },
+    "Busca pausada" : {
+      "extractionState" : "manual"
+    },
+    "Buscar novas fotos" : {
+      "extractionState" : "manual"
+    },
+    "Busque por %@ no seletor de fotos." : {
+      "extractionState" : "manual"
+    },
+    "Cancelar" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar"
+          }
+        }
+      }
+    },
+    "Conectar por AirPlay" : {
+      "extractionState" : "manual"
+    },
+    "Conecte o iPhone e a TV à mesma rede Wi-Fi." : {
+      "extractionState" : "manual"
+    },
+    "Controle da TV" : {
+      "extractionState" : "manual"
+    },
+    "Deslize do canto superior direito para abrir a Central de Controle." : {
+      "extractionState" : "manual"
+    },
+    "Em comum" : {
+      "extractionState" : "manual"
+    },
+    "Encerrar" : {
+      "extractionState" : "manual"
+    },
+    "Esta árvore ainda não tem fotos." : {
+      "extractionState" : "manual"
+    },
+    "Mais antiga com você" : {
+      "extractionState" : "manual"
+    },
+    "Mais antiga em comum" : {
+      "extractionState" : "manual"
+    },
+    "Para desconectar a TV, abra a Central de Controle e toque em Espelhamento de Tela → Parar Espelhamento." : {
+      "extractionState" : "manual"
+    },
+    "Plante uma árvore para vê-la na TV." : {
+      "extractionState" : "manual"
+    },
+    "Retomar apresentação" : {
+      "extractionState" : "manual"
+    },
+    "Toque em Espelhamento de Tela, escolha a TV e volte ao app." : {
+      "extractionState" : "manual"
+    },
+    "Voltar ao leque" : {
+      "extractionState" : "manual"
+    },
+    "com %@" : {
+
+    },
+    "Como você se chama?" : {
+
+    },
+    "Compartilhar foto" : {
+
+    },
+    "Confirmar pessoa" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmar pessoa"
+          }
+        }
+      }
+    },
+    "Continuar busca" : {
+      "extractionState" : "manual"
+    },
+    "Criar rede" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criar rede"
+          }
+        }
+      }
+    },
+    "De onde vêm as fotos?" : {
+      "extractionState" : "manual"
+    },
+    "Deixar onde estão" : {
+
+    },
+    "Desfazer" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desfazer"
+          }
+        }
+      }
+    },
+    "Árvores" : {
+      "extractionState" : "manual"
+    },
+    "É %@?" : {
+      "extractionState" : "manual"
+    },
+    "É você?" : {
+      "extractionState" : "manual"
+    },
+    "Encontrado na Galeria" : {
+      "extractionState" : "manual"
+    },
+    "Escolha pelo menos uma foto com pessoas." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha pelo menos uma foto com pessoas."
+          }
+        }
+      }
+    },
+    "Escolha quem cria raízes nesta árvore." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha quem cria raízes nesta árvore."
+          }
+        }
+      }
+    },
+    "Escolher fotos" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher fotos"
+          }
+        }
+      }
+    },
+    "Escolher fotos de %@" : {
+      "extractionState" : "manual"
+    },
+    "Escolher fotos na Galeria" : {
+      "extractionState" : "manual"
+    },
+    "Esconder rostos" : {
+
+    },
+    "Espécie" : {
+
+    },
+    "Esta foto já está na árvore %@. Cada foto mora em uma árvore só." : {
+
+    },
+    "Eu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eu"
+          }
+        }
+      }
+    },
+    "Fechar" : {
+      "extractionState" : "manual"
+    },
+    "Figueira" : {
+
+    },
+    "Floresta" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Floresta"
+          }
+        }
+      }
+    },
+    "Foto" : {
+
+    },
+    "Foto anterior" : {
+
+    },
+    "Foto atual" : {
+      "extractionState" : "manual"
+    },
+    "Foto de %@, às %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Foto de %1$@, às %2$@"
+          }
+        }
+      }
+    },
+    "Foto indisponível" : {
+
+    },
+    "Foto sem data" : {
+
+    },
+    "Fotos da árvore" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos da árvore"
+          }
+        }
+      }
+    },
+    "Fotos da rede" : {
+      "extractionState" : "manual"
+    },
+    "Fotos em outra árvore" : {
+
+    },
+    "Fotos por pessoa" : {
+      "extractionState" : "manual"
+    },
+    "Galeria" : {
+      "extractionState" : "manual"
+    },
+    "Guardar" : {
+
+    },
+    "Ipê" : {
+
+    },
+    "Juntar fotos" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Juntar fotos"
+          }
+        }
+      }
+    },
+    "Limpar foco" : {
+      "extractionState" : "manual"
+    },
+    "Lote concluído" : {
+      "extractionState" : "manual"
+    },
+    "Minha floresta" : {
+      "extractionState" : "manual"
+    },
+    "Mostrar rostos" : {
+
+    },
+    "Mover para %@" : {
+
+    },
+    "Não" : {
+
+    },
+    "Não deu para trazer tudo" : {
+
+    },
+    "Não é %@" : {
+
+    },
+    "Não foi possível abrir suas árvores. As mudanças desta sessão não ficam guardadas." : {
+
+    },
+    "Não foi possível abrir suas árvores. Tente abrir o app de novo." : {
+
+    },
+    "Não foi possível preparar suas redes." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível preparar suas redes."
+          }
+        }
+      }
+    },
+    "Não foi possível trazer as fotos." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível trazer as fotos."
+          }
+        }
+      }
+    },
+    "Nenhum momento" : {
+
+    },
+    "Nenhum rosto ainda" : {
+
+    },
+    "Nenhuma foto ainda" : {
+
+    },
+    "Mostrar na TV" : {
+      "extractionState" : "manual"
+    },
+    "Nenhuma foto em comum" : {
+      "extractionState" : "manual"
+    },
+    "Nenhuma foto nova entrou na rede." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma foto nova entrou na rede."
+          }
+        }
+      }
+    },
+    "Nenhuma foto pôde entrar na rede." : {
+      "extractionState" : "manual"
+    },
+    "Ninguém aqui" : {
+
+    },
+    "Nome" : {
+
+    },
+    "Nome da pessoa" : {
+
+    },
+    "Nome da rede" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome da rede"
+          }
+        }
+      }
+    },
+    "Nomear rosto %lld" : {
+      "extractionState" : "manual"
+    },
+    "Nomear pessoa" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nomear pessoa"
+          }
+        }
+      }
+    },
+    "Nova árvore" : {
+
+    },
+    "Nova pessoa" : {
+
+    },
+    "Nova pessoa…" : {
+
+    },
+    "Nova rede" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nova rede"
+          }
+        }
+      }
+    },
+    "O iOS interrompeu a busca. Continue no app do ponto em que parou." : {
+      "extractionState" : "manual"
+    },
+    "OK" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "Os rostos aparecem aqui depois que as fotos são analisadas, no aparelho." : {
+
+    },
+    "Os rostos de %@ ficam sem nome em todas as árvores e podem ser sugeridos de novo." : {
+
+    },
+    "Os rostos são sugeridos em 5 fotos de momentos diferentes ou em 8 fotos de um mesmo momento." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os rostos são sugeridos em 5 fotos de momentos diferentes ou em 8 fotos de um mesmo momento."
+          }
+        }
+      }
+    },
+    "Palmeira" : {
+
+    },
+    "Pausar busca" : {
+      "extractionState" : "manual"
+    },
+    "Permita o acesso às fotos em Ajustes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permita o acesso às fotos em Ajustes."
+          }
+        }
+      }
+    },
+    "Pessoas" : {
+
+    },
+    "Plantar" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plantar"
+          }
+        }
+      }
+    },
+    "Plantar %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plantar %@"
+          }
+        }
+      }
+    },
+    "Plantar a primeira árvore" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plantar a primeira árvore"
+          }
+        }
+      }
+    },
+    "Plantar pessoa" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plantar pessoa"
+          }
+        }
+      }
+    },
+    "Plantar uma árvore" : {
+
+    },
+    "Plante alguém para ver suas raízes" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plante alguém para ver suas raízes"
+          }
+        }
+      }
+    },
+    "Plante uma árvore para guardar o que importa." : {
+
+    },
+    "Por Pessoas" : {
+      "extractionState" : "manual"
+    },
+    "Preparando a busca" : {
+      "extractionState" : "manual"
+    },
+    "Procurando pessoas" : {
+      "extractionState" : "manual"
+    },
+    "Procurar na Galeria" : {
+      "extractionState" : "manual"
+    },
+    "Próxima foto" : {
+
+    },
+    "Próximos rostos" : {
+      "extractionState" : "manual"
+    },
+    "Quem é?" : {
+      "extractionState" : "manual"
+    },
+    "Refazer" : {
+
+    },
+    "Renomear" : {
+
+    },
+    "Recolher conexões" : {
+      "extractionState" : "manual"
+    },
+    "Retirar fotos sem pessoas" : {
+      "extractionState" : "manual"
+    },
+    "Retomar análise das fotos" : {
+      "extractionState" : "manual"
+    },
+    "Rever sugestões adiadas (%lld)" : {
+      "extractionState" : "manual"
+    },
+    "Revisar rostos" : {
+      "extractionState" : "manual"
+    },
+    "Revisar rostos (%lld)" : {
+      "extractionState" : "manual"
+    },
+    "Rosto %lld de %lld, deixado de fora" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rosto %1$lld de %2$lld, deixado de fora"
+          }
+        }
+      }
+    },
+    "Rosto %lld de %lld, incluído" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rosto %1$lld de %2$lld, incluído"
+          }
+        }
+      }
+    },
+    "Rosto sem nome" : {
+
+    },
+    "Rostos anteriores" : {
+      "extractionState" : "manual"
+    },
+    "Rostos para revisar" : {
+      "extractionState" : "manual"
+    },
+    "Rostos pendentes" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rostos pendentes"
+          }
+        }
+      }
+    },
+    "Rostos sem nome" : {
+      "extractionState" : "manual"
+    },
+    "Sacudir" : {
+      "extractionState" : "manual"
+    },
+    "Sem data" : {
+
+    },
+    "Sim" : {
+
+    },
+    "Só %@" : {
+      "extractionState" : "manual"
+    },
+    "Sou eu" : {
+
+    },
+    "Sua raiz central" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua raiz central"
+          }
+        }
+      }
+    },
+    "Sua raiz fica no centro e passa pelas fotos em que você aparece." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua raiz fica no centro e passa pelas fotos em que você aparece."
+          }
+        }
+      }
+    },
+    "sugerida" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sugerida"
+          }
+        }
+      }
+    },
+    "Tirar raiz" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tirar raiz"
+          }
+        }
+      }
+    },
+    "Tirar raiz desta árvore" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tirar raiz desta árvore"
+          }
+        }
+      }
+    },
+    "Todas as fotos" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas as fotos"
+          }
+        }
+      }
+    },
+    "Todas as pessoas com nome nesta árvore já estão plantadas." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas as pessoas com nome nesta árvore já estão plantadas."
+          }
+        }
+      }
+    },
+    "Toque num rosto para incluí-lo ou deixá-lo de fora." : {
+
+    },
+    "Toque numa árvore para abrir" : {
+      "extractionState" : "manual"
+    },
+    "Toque para deixar de fora." : {
+
+    },
+    "Toque para incluir." : {
+
+    },
+    "Traga fotos da Galeria para esta árvore." : {
+
+    },
+    "Trazendo fotos" : {
+      "extractionState" : "manual"
+    },
+    "Trazer %lld fotos" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Trazer %lld foto"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Trazer %lld fotos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Trazer fotos" : {
+      "extractionState" : "manual"
+    },
+    "Usar nome salvo" : {
+      "extractionState" : "manual"
+    },
+    "Ver conexões" : {
+      "extractionState" : "manual"
+    },
+    "Ver todas as fotos" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ver todas as fotos"
+          }
+        }
+      }
+    },
+    "Verificando %lld de %lld fotos" : {
+      "extractionState" : "manual"
+    },
+    "Você é" : {
+
+    },
+    "Voltar à árvore" : {
+      "extractionState" : "manual"
+    },
+    "Voltar à floresta" : {
+      "extractionState" : "manual"
+    }
+  },
+  "version" : "1.0"
+}

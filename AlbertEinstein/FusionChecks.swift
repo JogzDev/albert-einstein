@@ -1,0 +1,300 @@
+#if DEBUG && targetEnvironment(simulator)
+import RedeKit
+import SwiftData
+import UIKit
+
+enum FusionChecks {
+    static func runIfRequested(in context: ModelContext) async throws -> Album? {
+        let arguments = UserDefaults.standard
+        if arguments.bool(forKey: "fusionCheckMigration") { try checkMigration(in: context) }
+        guard arguments.bool(forKey: "demoAlbumNaming") else { return nil }
+        if arguments.bool(forKey: "demoAlbumCrowd") { return makeCrowdScenario(in: context) }
+        let (album, people) = makeNamingScenario(in: context)
+        if arguments.bool(forKey: "fusionCheckNaming") { await checkNaming(album, people: people, in: context) }
+        if arguments.bool(forKey: "demoGalleryDiscoveries") {
+            makeDiscoveryScenario(people: people, in: context)
+            if arguments.bool(forKey: "fusionCheckDiscovery") { try await checkDiscovery(album, people: people, in: context) }
+        }
+        if arguments.bool(forKey: "fusionCheckAirPlay") { checkAirPlay(album, person: people[0], in: context) }
+        return album
+    }
+
+    private static func makeCrowdScenario(in context: ModelContext) -> Album? {
+        let tree = Tree(name: "Encontros")
+        tree.didPrepareAlbums = true
+        context.insert(tree)
+        let names = ["Clara", "Bento", "Nina", "Raul", "Inês", "Mauro", "Sol", "Lia", "Noé", "Célia", "Dora"]
+        let people = names.map { Person(name: $0) }
+        for person in people { context.insert(person) }
+        let groups = [[0, 1, 2], [0, 3], [1, 3, 4], [5, 6, 7], [7, 8], [8, 9, 10]]
+        let photos = groups.enumerated().map { index, group in
+            let photo = Photo(localIdentifier: "synthetic-crowd-\(index)", date: .now.addingTimeInterval(Double(index) * -86_400),
+                              latitude: nil, longitude: nil, tree: nil)
+            photo.analysisVersion = FaceAnalyzer.analysisVersion
+            context.insert(photo)
+            for (offset, member) in group.enumerated() {
+                let face = Face(box: CGRect(x: 0.1 + 0.2 * Double(offset), y: 0.3, width: 0.16, height: 0.18),
+                                embedding: [], photo: photo)
+                context.insert(face)
+                face.person = people[member]
+            }
+            return photo
+        }
+        return FusionAlbumActions(context: context, people: people).createAlbum("Colegas", in: tree, photos: photos)
+    }
+
+    private static func checkMigration(in context: ModelContext) throws {
+        let trees = try context.fetch(FetchDescriptor<Tree>())
+        let albums = try context.fetch(FetchDescriptor<Album>())
+        let photos = try context.fetch(FetchDescriptor<Photo>())
+        let faces = try context.fetch(FetchDescriptor<Face>())
+        let people = try context.fetch(FetchDescriptor<Person>())
+        let named = faces.filter { $0.person != nil }.count
+        // The fixture is produced by installing and running the app from main, with 42 synthetic moments.
+        precondition(!Undo.isSessionOnly && trees.count == 1 && albums.count == 1 && photos.count == 42)
+        precondition(albums.first?.photos.count == 30 && photos.count { $0.albums.isEmpty } == 12)
+        precondition(faces.count == 84 && named == 84 && people.count == 12)
+        precondition(albums.first?.orderedPhotos.map(\.localIdentifier) == Array(photos.sorted {
+            ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
+        }.prefix(30)).map(\.localIdentifier))
+        try Album.prepareLegacyTrees(in: context)
+        let after = try context.fetchCount(FetchDescriptor<Album>())
+        precondition(after == 1)
+        NSLog("FUSION_MIGRATION passed trees=1 albums=1 photos=42 linked=30 indexed=12 named=84 people=12")
+    }
+
+    private static func makeNamingScenario(in context: ModelContext) -> (Album, [Person]) {
+        let manager = context.undoManager
+        manager?.disableUndoRegistration()
+        let tree = Tree(name: "Amigos")
+        tree.didPrepareAlbums = true
+        context.insert(tree)
+        let bia = Person(name: "Bia")
+        let owner = Person(name: "Eu")
+        owner.isOwner = true
+        context.insert(bia)
+        context.insert(owner)
+
+        let now = Date.now
+        let photos = (0..<3).map { index in
+            let photo = Photo(localIdentifier: "synthetic-fusion-\(index)", date: now.addingTimeInterval(Double(index)),
+                              latitude: nil, longitude: nil, tree: nil)
+            photo.analysisVersion = FaceAnalyzer.analysisVersion
+            context.insert(photo)
+            return photo
+        }
+        func addFace(to photo: Photo, embedding: [Float], person: Person? = nil) {
+            let face = Face(box: CGRect(x: 0.2, y: 0.3, width: 0.25, height: 0.25),
+                            embedding: embedding, photo: photo)
+            context.insert(face)
+            face.person = person
+        }
+        for photo in photos.prefix(2) {
+            addFace(to: photo, embedding: [1, 0, 0, 0], person: bia)
+            addFace(to: photo, embedding: [0, 1, 0, 0])
+        }
+        addFace(to: photos[1], embedding: [0, 0, 0, 1], person: owner)
+        addFace(to: photos[2], embedding: [0, 0, 1, 0])
+        context.processPendingChanges()
+        manager?.enableUndoRegistration()
+        let album = FusionAlbumActions(context: context, people: [bia, owner]).createAlbum("Aniversário", in: tree, photos: photos)!
+        context.processPendingChanges()
+        manager?.removeAllActions()
+        return (album, [bia, owner])
+    }
+
+    private static func checkNaming(_ album: Album, people: [Person], in context: ModelContext) async {
+        let personOrder = album.personOrder
+        let prior = FusionAlbumActions.graph(for: album)
+        precondition(prior.nodeIDs.count == 1 && prior.photoIDsByPerson.count == 2)
+        let asks = await FusionAlbumActions.asks(for: album, people: people)
+        precondition(asks.count == 1 && asks[0].person == nil && asks[0].faces.count == 2)
+
+        let actions = FusionAlbumActions(context: context, people: people)
+        guard let named = actions.name(asks[0].faces, as: "Ana", in: album) else {
+            preconditionFailure("FUSION_NAMING name did not create a person")
+        }
+        let next = FusionAlbumActions.graph(for: album)
+        let namedID = named.id.uuidString
+        precondition(next.nodeIDs == prior.nodeIDs.union([namedID]) && next.connections.values.sorted() == [2])
+        precondition(album.personOrder == personOrder + [namedID])
+        precondition(Undo.manager.canUndo)
+        Undo.manager.undo()
+        context.processPendingChanges()
+        precondition(FusionAlbumActions.graph(for: album) == prior && album.personOrder == personOrder)
+        precondition(asks[0].faces.allSatisfy { $0.person == nil })
+        NSLog("FUSION_NAMING passed photos=3 grouped=2 singleton=1 nodesBefore=1 nodesAfter=2 shared=2 undoNodes=1")
+    }
+
+    private static func checkAirPlay(_ album: Album, person: Person, in context: ModelContext) {
+        guard let tree = album.tree else { preconditionFailure("AirPlay fixture requires a tree") }
+        let otherTree = Tree(name: "Família")
+        let duplicate = Album(name: "Viagem", tree: tree)
+        context.insert(otherTree)
+        context.insert(duplicate)
+        duplicate.photos = Array(album.orderedPhotos.suffix(1))
+        context.processPendingChanges()
+
+        let presentation = AirPlayPresentation()
+        let display = UUID()
+        presentation.start(with: [tree, otherTree])
+        precondition(presentation.isOpen && !presentation.isConnected)
+        presentation.attach(display)
+        precondition(presentation.isPlaying && presentation.tree == nil)
+        presentation.select(tree)
+        precondition(presentation.visiblePhotos.map(\.localIdentifier) == album.orderedPhotos.map(\.localIdentifier))
+        precondition(presentation.people.contains(person))
+        presentation.focus(person)
+        precondition(presentation.selection == [person.id.uuidString])
+        precondition(presentation.visiblePhotos.map(\.localIdentifier) == ["synthetic-fusion-1", "synthetic-fusion-0"])
+        presentation.move(-1)
+        precondition(presentation.index == 0)
+        presentation.presentCurrentPhoto()
+        precondition(presentation.isPhotoOpen)
+        presentation.move(1)
+        presentation.move(1)
+        precondition(presentation.index == 1 && presentation.currentPhoto?.localIdentifier == "synthetic-fusion-0")
+        precondition(!presentation.isCurrentPhotoOnTV && presentation.photoOnTV?.localIdentifier == "synthetic-fusion-1")
+        presentation.presentCurrentPhoto()
+        precondition(presentation.isCurrentPhotoOnTV && presentation.photoOnTV?.localIdentifier == "synthetic-fusion-0")
+        guard let owner = presentation.people.first(where: \.isOwner) else {
+            preconditionFailure("AirPlay fixture requires a confirmed owner")
+        }
+        presentation.include(owner)
+        precondition(presentation.selection == [person.id.uuidString, owner.id.uuidString])
+        precondition(presentation.visiblePhotos.map(\.localIdentifier) == ["synthetic-fusion-1"])
+        precondition(presentation.photoOnTV?.localIdentifier == "synthetic-fusion-0")
+        presentation.presentCurrentPhoto()
+        presentation.presentCurrentPhoto()
+        precondition(!presentation.isPhotoOpen && presentation.fanIndex == 0)
+        checkOldestSharedPhoto(presentation, in: album, person: person, owner: owner)
+
+        presentation.select(otherTree)
+        precondition(presentation.person == nil && presentation.visiblePhotos.isEmpty)
+        presentation.detach(display)
+        precondition(presentation.isOpen && !presentation.isConnected && presentation.tree == nil)
+        presentation.attach(display)
+        presentation.end()
+        precondition(presentation.isEnding && !presentation.isPlaying && presentation.isConnected)
+        presentation.resume()
+        precondition(presentation.isPlaying && presentation.tree == nil)
+        presentation.end()
+        presentation.detach(display)
+        precondition(!presentation.isOpen && presentation.trees.isEmpty)
+        NSLog("FUSION_AIRPLAY passed trees=2 uniquePhotos=3 filteredPhotos=2 sharedPhotos=1 privatePaging=1 resume=1 disconnected=1")
+    }
+
+    private static func checkOldestSharedPhoto(
+        _ presentation: AirPlayPresentation, in album: Album, person: Person, owner: Person
+    ) {
+        guard let newer = presentation.visiblePhotos.first, let older = album.orderedPhotos.last,
+              let unnamed = older.faces.first(where: { $0.person == nil })
+        else { preconditionFailure("Shared photo fixture requires two dated photos") }
+        let olderDate = older.date
+        let newerDate = newer.date
+        unnamed.person = owner
+        defer {
+            unnamed.person = nil
+            older.date = olderDate
+            newer.date = newerDate
+        }
+        presentation.select(album.tree)
+        precondition(presentation.oldestSharedPhoto == nil)
+        presentation.focus(person)
+        precondition(presentation.oldestSharedPhoto === older && presentation.currentPhoto === newer)
+        presentation.presentCurrentPhoto()
+        presentation.preview(older)
+        precondition(presentation.currentPhoto === older && presentation.photoOnTV === newer)
+        presentation.include(owner)
+        precondition(presentation.oldestSharedPhoto === older && presentation.photoOnTV === newer)
+        older.date = nil
+        precondition(presentation.oldestSharedPhoto === newer)
+        newer.date = nil
+        precondition(presentation.oldestSharedPhoto == nil)
+        NSLog("FUSION_OLDEST_SHARED passed owner=1 explicitPair=1 undatedIgnored=1 privatePreview=1")
+    }
+
+    private static func makeDiscoveryScenario(people: [Person], in context: ModelContext) {
+        let manager = context.undoManager
+        manager?.disableUndoRegistration()
+        let now = Date.now
+        for index in 0..<14 {
+            let photo = Photo(localIdentifier: "synthetic-discovery-\(index)",
+                              date: now.addingTimeInterval(Double(-index - 1) * 86_400),
+                              latitude: nil, longitude: nil, tree: nil)
+            photo.analysisVersion = FaceAnalyzer.analysisVersion
+            photo.analysisDate = now
+            context.insert(photo)
+            if index < 4 {
+                addDiscoveryFace([0, 0, 1, 0], at: 0.1, to: photo, in: context)
+                if index < 3 { addDiscoveryFace([0, 0, 0, 1], at: 0.4, to: photo, person: people[1], in: context) }
+                if index < 2 { addDiscoveryFace([1, 0, 0, 0], at: 0.7, to: photo, person: people[0], in: context) }
+            } else if index == 4 {
+                addDiscoveryFace([1, 0, 0, 0], at: 0.1, to: photo, in: context)
+            } else {
+                addDiscoveryFace([0, 0, 0, 1], at: 0.1, to: photo, in: context)
+            }
+        }
+        context.processPendingChanges()
+        manager?.enableUndoRegistration()
+    }
+
+    private static func addDiscoveryFace(_ embedding: [Float], at x: CGFloat, to photo: Photo,
+                                         person: Person? = nil, in context: ModelContext) {
+        let face = Face(box: CGRect(x: x, y: 0.3, width: 0.2, height: 0.2), embedding: embedding, photo: photo)
+        context.insert(face)
+        face.person = person
+    }
+
+    private static func checkDiscovery(_ album: Album, people: [Person], in context: ModelContext) async throws {
+        let bia = people[0]
+        let owner = people[1]
+        let groups = try await AlbumDiscoveries.find(for: album, in: context, people: people)
+        guard let discovered = groups.first(where: { $0.outsideAlbum && $0.card.person == nil }),
+              let known = groups.first(where: { $0.outsideAlbum && $0.card.person == bia }),
+              let mine = groups.first(where: { $0.outsideAlbum && $0.card.person == owner }),
+              let photo = known.card.faces.first?.photo else {
+            preconditionFailure("FUSION_DISCOVERY expected both a new person and a known match")
+        }
+        precondition(discovered.card.faces.count == 5)
+        precondition(discovered.card.faces.count { $0.photo?.albums.contains(album) == true } == 1)
+        precondition(discovered.connections.map(\.id) == [owner.id, bia.id])
+        precondition(discovered.connections.map(\.count) == [3, 2])
+        precondition(known.card.faces.count == 1 && AlbumDiscoveries.photos(of: bia, outside: album).count == 2)
+        precondition(mine.pendingFaces.count == 9)
+        let freshMine = AlbumDiscoveries.Discovery(
+            card: FaceAsk(id: mine.card.faces.last!.id.uuidString, person: owner, faces: mine.card.faces.reversed()),
+            connections: [], outsideAlbum: true
+        )
+        let updated = AlbumDiscoveries.updating([mine, discovered], with: [known, freshMine])
+        precondition(updated.map(\.id) == [mine.id, discovered.id, known.id])
+        precondition(updated[0].pendingFaces.map(\.id) == mine.pendingFaces.map(\.id))
+
+        let manager = Undo.manager
+        defer { manager.removeAllActions() }
+        let originalCount = album.photos.count
+        PeopleActions(context: context, people: people).assign(known.card.faces, to: bia)
+        precondition(album.photos.count == originalCount && AlbumDiscoveries.photos(of: bia, outside: album).count == 3)
+        let afterConfirmation = AlbumDiscoveries.updating(updated, with: [freshMine])
+        precondition(afterConfirmation.map(\.id) == [mine.id, discovered.id])
+        let indexed = try PhotoLibrary.indexReference(photo.localIdentifier, asset: nil, in: context)
+        precondition(indexed === photo)
+
+        // Allow the event-based UndoManager to close the confirmation before the next tap.
+        try await Task.sleep(for: .milliseconds(40))
+        let actions = FusionAlbumActions(context: context, people: people)
+        precondition(actions.addPhotos([photo], to: album) == 1)
+        precondition(actions.addPhotos([photo], to: album) == 0)
+        precondition(album.photos.count == originalCount + 1)
+        try await Task.sleep(for: .milliseconds(40))
+        manager.undo()
+        context.processPendingChanges()
+        precondition(album.photos.count == originalCount && known.card.faces.allSatisfy { $0.person == bia })
+        manager.undo()
+        context.processPendingChanges()
+        precondition(known.card.faces.allSatisfy { $0.person == nil })
+        NSLog("FUSION_DISCOVERY passed group=5 local=1 sharedOwner=3 sharedBia=2 known=1 lookup=1 add=1 duplicate=0 undo=2")
+        NSLog("FUSION_REVIEW passed append=1 stableOrder=1 retained=1 resolved=1 ownerFaces=9")
+    }
+}
+#endif
