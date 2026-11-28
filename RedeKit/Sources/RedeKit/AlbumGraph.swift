@@ -5,10 +5,12 @@ public struct AlbumGraph: Equatable, Sendable {
     public struct Photo: Equatable, Sendable {
         public let id: String
         public let personIDs: Set<String>
+        public let hasUnnamedFaces: Bool
 
-        public init(id: String, personIDs: Set<String>) {
+        public init(id: String, personIDs: Set<String>, hasUnnamedFaces: Bool = false) {
             self.id = id
             self.personIDs = personIDs
+            self.hasUnnamedFaces = hasUnnamedFaces
         }
     }
 
@@ -29,6 +31,7 @@ public struct AlbumGraph: Equatable, Sendable {
     public let photoIDsByPerson: [String: [String]]
     public let nodeIDs: Set<String>
     public let connections: [Pair: Int]
+    public let sharedPhotoCounts: [Pair: Int]
     public let photos: [Photo]
 
     /// No selection leaves the whole album visible, including photos without a confirmed face.
@@ -39,17 +42,36 @@ public struct AlbumGraph: Equatable, Sendable {
         }
     }
 
-    /// Each junction is a real photo. Pairwise overlap alone never implies a group photo.
-    public func sharedPhotos(containingAll people: [String]) -> [Photo] {
+    /// Every pair in a selection must share a photo. A new tap replaces only incompatible people.
+    public func selection(_ people: [String], toggling person: String) -> [String] {
+        let current = people.filter { photoIDsByPerson[$0] != nil }
+        guard photoIDsByPerson[person] != nil else { return current }
+        if current.contains(person) { return current.filter { $0 != person } }
+        let compatible = current.filter { id in
+            sharedPhotoCounts[Pair(id, person), default: 0] > 0
+        }
+        return compatible + [person]
+    }
+
+    /// One selected person sees every photo they appear in. For groups, keep solo and shared photos.
+    public func focusedPhotos(for people: [String]) -> [Photo] {
         guard !people.isEmpty else { return [] }
         let selected = Set(people)
-        return photos.filter { $0.personIDs.count > 1 && selected.isSubset(of: $0.personIDs) }
+        return photos.compactMap { photo in
+            let participants = photo.personIDs.intersection(selected)
+            let solo = participants.count == 1 && photo.personIDs.count == 1 && !photo.hasUnnamedFaces
+            let individual = selected.count == 1 && !participants.isEmpty
+            guard individual || participants.count > 1 || solo else { return nil }
+            return Photo(id: photo.id, personIDs: participants)
+        }
     }
 
     public init(photos: [Photo], ownerIDs: Set<String>) {
         var peopleByPhoto: [String: Set<String>] = [:]
+        var photosWithUnnamedFaces = Set<String>()
         for photo in photos {
             peopleByPhoto[photo.id, default: []].formUnion(photo.personIDs)
+            if photo.hasUnnamedFaces { photosWithUnnamedFaces.insert(photo.id) }
         }
 
         var byPerson: [String: [String]] = [:]
@@ -57,7 +79,7 @@ public struct AlbumGraph: Equatable, Sendable {
         for photoID in peopleByPhoto.keys.sorted() {
             let people = peopleByPhoto[photoID, default: []]
             for person in people { byPerson[person, default: []].append(photoID) }
-            let visible = people.subtracting(ownerIDs).sorted()
+            let visible = people.sorted()
             for (index, first) in visible.enumerated() {
                 for second in visible.dropFirst(index + 1) {
                     pairs[Pair(first, second), default: 0] += 1
@@ -66,8 +88,11 @@ public struct AlbumGraph: Equatable, Sendable {
         }
         photoIDsByPerson = byPerson
         nodeIDs = Set(byPerson.keys).subtracting(ownerIDs)
-        connections = pairs
-        self.photos = peopleByPhoto.keys.sorted().map { Photo(id: $0, personIDs: peopleByPhoto[$0, default: []]) }
+        sharedPhotoCounts = pairs
+        connections = pairs.filter { !ownerIDs.contains($0.key.first) && !ownerIDs.contains($0.key.second) }
+        self.photos = peopleByPhoto.keys.sorted().map {
+            Photo(id: $0, personIDs: peopleByPhoto[$0, default: []], hasUnnamedFaces: photosWithUnnamedFaces.contains($0))
+        }
     }
 }
 

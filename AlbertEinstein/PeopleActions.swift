@@ -39,13 +39,14 @@ struct PeopleActions {
         return person
     }
 
-    func rename(_ person: Person, to value: String) {
+    @discardableResult
+    func rename(_ person: Person, to value: String, allowMerge: Bool = true) -> Bool {
         let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty, !person.isDeleted else { return false }
+        let existing = people.first { $0.id != person.id && !$0.isDeleted && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+        guard allowMerge || existing == nil else { return false }
         context.undoManager?.beginUndoGrouping()
-        if let existing = people.first(where: {
-            $0.id != person.id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
-        }) {
+        if let existing {
             for face in person.faces { face.person = existing }
             existing.isOwner = existing.isOwner || person.isOwner
             for tree in (try? context.fetch(FetchDescriptor<Tree>())) ?? [] {
@@ -58,7 +59,10 @@ struct PeopleActions {
         } else {
             person.name = name
         }
+        context.processPendingChanges()
+        context.undoManager?.setActionName(String(localized: "Renomear"))
         context.undoManager?.endUndoGrouping()
+        return true
     }
 
     func plant(_ person: Person, in tree: Tree) {

@@ -9,7 +9,7 @@ struct FusionAlbumActions {
 
     /// Stage only the references returned by the system picker, so the polaroids can appear immediately.
     func pickedPhotos(_ ids: [String]) throws -> [Photo] {
-        let photos = try PhotoLibrary.albumCandidates(Array(ids.prefix(Album.capacity)), in: context)
+        let photos = try PhotoLibrary.albumCandidates(ids, in: context)
             .filter { !$0.faces.isEmpty || $0.analysisVersion < FaceAnalyzer.analysisVersion }
         Undo.checkpointAutomaticWork(in: context)
         return photos
@@ -27,7 +27,7 @@ struct FusionAlbumActions {
         }
         for photo in pending {
             try Task.checkCancellation()
-            guard !album.isDeleted, !photo.isDeleted, album.photos.contains(photo) else { continue }
+            guard !album.isDeleted, !photo.isDeleted, photo.albums.contains(album) else { continue }
             if try await FaceIndex.analyzeIfNeeded(photo, in: context, read: .timedNetwork), photo.faces.isEmpty {
                 rejected.insert(photo.localIdentifier)
             }
@@ -38,29 +38,35 @@ struct FusionAlbumActions {
     func createAlbum(_ name: String, in tree: Tree, photos: [Photo]) -> Album? {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !photos.isEmpty, !tree.isDeleted else { return nil }
+        let added = Array(newPhotos(photos, excluding: []).prefix(Album.photoLimit))
+        guard !added.isEmpty else { return nil }
         let album = Album(name: title, tree: tree)
         trackUndo("Criar rede") {
             context.insert(album)
-            attach(photos, to: album)
+            attach(added, to: album)
         }
         return album
     }
 
     @discardableResult
     func addPhotos(_ photos: [Photo], to album: Album) -> Int {
-        guard !album.isDeleted, album.photos.count < Album.capacity else { return 0 }
-        let before = album.photos.count
-        let existing = Set(album.photos.map(\.localIdentifier))
-        guard photos.contains(where: { !$0.isDeleted && !existing.contains($0.localIdentifier) }) else { return 0 }
-        trackUndo("Juntar fotos") { attach(photos, to: album) }
-        return album.photos.count - before
+        guard !album.isDeleted else { return 0 }
+        let remaining = album.remainingPhotoSlots
+        guard remaining > 0 else { return 0 }
+        let added = Array(newPhotos(photos, excluding: Set(album.photos.map(\.localIdentifier))).prefix(remaining))
+        guard !added.isEmpty else { return 0 }
+        trackUndo("Juntar fotos") { attach(added, to: album) }
+        return added.count
+    }
+
+    private func newPhotos(_ photos: [Photo], excluding existingIDs: Set<String>) -> [Photo] {
+        var knownIDs = existingIDs
+        return photos.filter { !$0.isDeleted && knownIDs.insert($0.localIdentifier).inserted }
     }
 
     private func attach(_ photos: [Photo], to album: Album) {
-        var knownIDs = Set(album.photos.map(\.localIdentifier))
-        let newPhotos = photos.filter { !$0.isDeleted && knownIDs.insert($0.localIdentifier).inserted }
-        for photo in newPhotos.prefix(max(0, Album.capacity - album.photos.count)) {
-            album.photos.append(photo)
+        album.photos.append(contentsOf: photos)
+        for photo in photos {
             for person in photo.faces.compactMap(\.person).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
                 album.remember(person)
             }
@@ -122,7 +128,9 @@ struct FusionAlbumActions {
 
     static func graph(for photos: [Photo]) -> AlbumGraph {
         let source = photos.map { photo in
-            AlbumGraph.Photo(id: photo.localIdentifier, personIDs: Set(photo.faces.compactMap { $0.person?.id.uuidString }))
+            let faces = photo.faces.filter { !$0.isDeleted }
+            return AlbumGraph.Photo(id: photo.localIdentifier, personIDs: Set(faces.compactMap { $0.person?.id.uuidString }),
+                                    hasUnnamedFaces: faces.contains { $0.person == nil })
         }
         let owners = photos.flatMap(\.faces).compactMap(\.person).filter(\.isOwner)
         return AlbumGraph(photos: source, ownerIDs: Set(owners.map(\.id.uuidString)))

@@ -3,7 +3,7 @@ import SwiftData
 
 @Model
 final class Album {
-    static let capacity = 30
+    static let photoLimit = 60
 
     var name: String
     var createdAt: Date
@@ -20,6 +20,12 @@ final class Album {
     }
 
     var orderedPhotos: [Photo] { photos.sorted(by: Self.isNewer) }
+    var remainingPhotoSlots: Int { max(0, Self.photoLimit - photos.count) }
+    var photoCountLabel: String {
+        let count = photos.count
+        if count > Self.photoLimit { return String(localized: "\(count) fotos") }
+        return String(localized: "\(count) de \(Self.photoLimit) fotos")
+    }
 
     func remember(_ person: Person) {
         let id = person.id.uuidString
@@ -37,17 +43,10 @@ final class Album {
             if tree.albums.isEmpty, !tree.photos.isEmpty {
                 let album = Album(name: tree.name, tree: tree, createdAt: tree.createdAt)
                 context.insert(album)
-                let sorted = tree.photos.sorted(by: isNewer)
-                let (named, other) = sorted.reduce(into: ([Photo](), [Photo]())) { groups, photo in
-                    if photo.faces.contains(where: { $0.person != nil }) {
-                        groups.0.append(photo)
-                    } else {
-                        groups.1.append(photo)
-                    }
-                }
-                album.photos = Array((named + other).prefix(capacity))
+                let photos = tree.photos.sorted(by: isNewer)
+                album.photos = photos
                 album.personOrder = tree.plantedPersonIDs
-                for photo in album.orderedPhotos {
+                for photo in photos {
                     let people = photo.faces.compactMap(\.person).sorted { $0.id.uuidString < $1.id.uuidString }
                     for person in people { album.remember(person) }
                 }

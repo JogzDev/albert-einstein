@@ -7,10 +7,11 @@ struct FusionAlbumPreview: View {
     static let headerHeight: CGFloat = 54
 
     let album: Album
-    var forestNetworkHeight: CGFloat? = nil
+    var showsForest = false
     var closeAlbum: (() -> Void)? = nil
     var focusChanged: (Bool) -> Void = { _ in }
     var presentationChanged: (Bool) -> Void = { _ in }
+    var hubChanged: ((AlbumNetworkHub) -> Void)?
 
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,8 +21,12 @@ struct FusionAlbumPreview: View {
     @State private var pendingGrowth: String?
     @State private var selected: [String] = []
     @State private var showingConnections = false
+    @State private var showingLibrary = false
+    @State private var locatedPerson: String?
+    @State private var incompatibleTap: UUID?
     @State private var openedPhoto: PhotoFocus?
     @State private var panel: Panel?
+    @State private var renameTarget: Person?
     @State private var analysisRun: UUID?
     @State private var analysisRetry = 0
     @State private var rejectedPhotos = 0
@@ -44,76 +49,73 @@ struct FusionAlbumPreview: View {
     }
 
     private enum Panel: String, Identifiable {
-        case photos, faces
+        case photos, faces, search
         var id: Self { self }
     }
 
     private var actions: FusionAlbumActions { .init(context: context, people: people) }
-    private var showsForest: Bool { forestNetworkHeight != nil }
-    private var obscured: Bool { openedPhoto != nil || panel != nil }
+    private var obscured: Bool { openedPhoto != nil || panel != nil || renameTarget != nil }
     private var unnamedCount: Int { album.photos.flatMap(\.faces).count { !$0.isDeleted && $0.person == nil } }
 
     var body: some View {
         let graph = FusionAlbumActions.graph(for: album)
-        let visibleIDs = graph.photoIDs(containingAll: selected)
-        let photos = album.orderedPhotos.filter { visibleIDs?.contains($0.localIdentifier) ?? true }
-        let sharedPhotos = graph.sharedPhotos(containingAll: selected)
-        let request = AnalysisRequest(ids: album.orderedPhotos.map(\.localIdentifier), retry: analysisRetry)
+        let photos = album.orderedPhotos
+        let focusedPhotos = graph.focusedPhotos(for: selected)
+        let inFocus = showingConnections && !focusedPhotos.isEmpty
+        let request = AnalysisRequest(ids: photos.map(\.localIdentifier), retry: analysisRetry)
 
         VStack(spacing: 0) {
-            if let closeAlbum { header(close: closeAlbum) }
-            FusionNetworkPreview(
-                photos: album.photos, personOrder: album.personOrder, graph: graph, growing: growing,
-                selected: $selected, isVisible: !obscured, showsForest: showsForest,
-                showsConnections: showingConnections
-            ) { id in
-                let sharedIDs = Set(sharedPhotos.map(\.id))
-                let shared = photos.filter { sharedIDs.contains($0.localIdentifier) }
-                if let photo = shared.first(where: { $0.localIdentifier == id }) { open(photo, in: shared) }
-            }
-            .frame(height: forestNetworkHeight ?? 300)
-            .padding(.horizontal, 18)
+            header(canSearch: !inFocus && !graph.photoIDsByPerson.isEmpty)
+            if showingLibrary {
+                library(photos)
+            } else {
+                FusionNetworkPreview(
+                    photos: photos, personOrder: album.personOrder, graph: graph, growing: inFocus ? nil : growing,
+                    selected: selected, isVisible: !obscured, showsForest: showsForest,
+                    focusedPhotos: inFocus ? focusedPhotos : [], locatedPerson: locatedPerson,
+                    photoTransition: photoTransition, hubChanged: hubChanged,
+                    selectPerson: toggle, renamePerson: { renameTarget = $0 }
+                ) { id in
+                    let visible = Set(focusedPhotos.map(\.id))
+                    let result = photos.filter { visible.contains($0.localIdentifier) }
+                    if let photo = result.first(where: { $0.localIdentifier == id }) { open(photo, in: result) }
+                }
+                .frame(maxHeight: .infinity)
+                .padding(.horizontal, 16)
 
-            ScrollView {
-                VStack(spacing: 10) {
-                    if unnamedCount > 0 || !sharedPhotos.isEmpty {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { networkActions(hasSharedPhotos: !sharedPhotos.isEmpty) }
-                            VStack(spacing: 8) { networkActions(hasSharedPhotos: !sharedPhotos.isEmpty) }
-                        }
+                VStack(spacing: 6) {
+                    if inFocus {
+                        focusedControls(photoCount: focusedPhotos.count)
+                    } else {
+                        controls(photoCount: focusedPhotos.count)
+                        analysisStatus
                     }
-                    photoFilter(graph, count: photos.count)
-                    if !photos.isEmpty {
-                        AlbumPolaroidFan(photos: photos, selection: selected, namespace: photoTransition) { photo in
-                            open(photo, in: photos)
-                        }
-                    } else if selected.count > 1 {
-                        Text("Nenhuma foto em comum").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    analysisStatus
                 }
                 .padding(.horizontal, 18)
-                .padding(.bottom, 20)
+                .frame(minHeight: 70)
+                .padding(.bottom, 10)
             }
-            .scrollIndicators(.hidden)
         }
         .background {
-            if !showsForest { BotanicalPaper().ignoresSafeArea() }
+            if inFocus || showingLibrary || !showsForest { BotanicalPaper().ignoresSafeArea() }
         }
-        .navigationTitle(album.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !showsForest {
-                Text("\(album.photos.count) de \(Album.capacity) fotos").font(.caption).foregroundStyle(.secondary)
-                Button("Juntar fotos", systemImage: "plus") { panel = .photos }.labelStyle(.iconOnly)
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $panel, onDismiss: playPendingGrowth) { route in
-            AlbumAddition(album: album, searchName: selected.count == 1 ? nameOfSelection : nil,
-                          startsWithPeople: route == .faces) { person in
-                if let person { didName(person, before: graph) }
-                else { undoNotice = UUID() }
+            if route == .search {
+                AlbumPersonSearch(people: people.filter { graph.photoIDsByPerson[$0.id.uuidString] != nil }) { person in
+                    locatedPerson = person.id.uuidString
+                    panel = nil
+                }
+            } else {
+                AlbumAddition(album: album, searchName: selected.count == 1 ? nameOfSelection : nil,
+                              startsWithPeople: route == .faces) { person in
+                    if let person { didName(person, before: graph) }
+                    else { undoNotice = UUID() }
+                }
             }
+        }
+        .sheet(item: $renameTarget) { person in
+            PersonRenameSheet(person: person) { undoNotice = UUID() }
         }
         .fullScreenCover(item: $openedPhoto) { photo in
             PhotoPresentation(sourceID: photo.id, namespace: photoTransition) { close in
@@ -121,14 +123,21 @@ struct FusionAlbumPreview: View {
                             polaroid: true, select: { _ in }, close: close)
             }
         }
-        .onChange(of: graph.photoIDsByPerson.keys.sorted()) {
-            selected.removeAll { graph.photoIDsByPerson[$0] == nil }
+        .onChange(of: graph.photoIDsByPerson) {
+            selected = selected.reduce(into: []) { current, id in
+                current = graph.selection(current, toggling: id)
+            }
         }
-        .onChange(of: sharedPhotos.isEmpty) {
-            if sharedPhotos.isEmpty { showingConnections = false }
+        .onChange(of: focusedPhotos.isEmpty) {
+            if focusedPhotos.isEmpty { showingConnections = false }
         }
         .onChange(of: selected, initial: true) { focusChanged(!selected.isEmpty) }
-        .onChange(of: obscured, initial: true) { presentationChanged(obscured) }
+        .onChange(of: obscured || inFocus || showingLibrary, initial: true) { _, inactive in presentationChanged(inactive) }
+        .task(id: incompatibleTap) {
+            guard incompatibleTap != nil else { return }
+            try? await Task.sleep(for: .seconds(2.7))
+            if !Task.isCancelled { incompatibleTap = nil }
+        }
         .task(id: request) { await analyze() }
         #if targetEnvironment(simulator)
         .task(id: unnamedCount) {
@@ -184,35 +193,96 @@ struct FusionAlbumPreview: View {
         }
     }
 
-    @ViewBuilder
-    private func networkActions(hasSharedPhotos: Bool) -> some View {
-        if unnamedCount > 0 {
-            Button("Revisar rostos (\(unnamedCount))", systemImage: "person.crop.rectangle.stack") {
-                panel = .faces
+    private var selectionNames: String {
+        selected.compactMap { id in
+            people.first { $0.id.uuidString == id }.map { $0.isOwner ? String(localized: "Eu") : $0.name }
+        }.joined(separator: ", ")
+    }
+
+    private func controls(photoCount: Int) -> some View {
+        HStack(spacing: 10) {
+            if selected.isEmpty {
+                if unnamedCount > 0 {
+                    Button("Revisar rostos (\(unnamedCount))", systemImage: "person.crop.rectangle.stack") { panel = .faces }
+                        .buttonStyle(GlassButtonStyle())
+                        .accessibilityIdentifier("albumReviewFaces")
+                }
+                Spacer(minLength: 0)
+                if !album.photos.isEmpty {
+                    Button("Todas as fotos", systemImage: "photo.on.rectangle.angled") { showingLibrary = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(GlassButtonStyle())
+                        .accessibilityIdentifier("albumPhotoLibrary")
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(selectionNames).font(.headline).lineLimit(1)
+                    if incompatibleTap != nil {
+                        Text("Sem fotos em comum nesta rede").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button("Ver rede", systemImage: "point.3.connected.trianglepath.dotted") {
+                    setShowingConnections(true)
+                }
+                .buttonStyle(AccentButtonStyle())
+                .disabled(photoCount == 0)
+                .accessibilityIdentifier("albumConnections")
             }
-            .buttonStyle(GlassButtonStyle())
-            .accessibilityIdentifier("albumReviewFaces")
-        }
-        if hasSharedPhotos {
-            Button(showingConnections ? "Recolher conexões" : "Ver conexões",
-                   systemImage: showingConnections ? "point.3.filled.connected.trianglepath.dotted"
-                       : "point.3.connected.trianglepath.dotted") {
-                showingConnections.toggle()
-            }
-            .buttonStyle(GlassButtonStyle())
-            .foregroundStyle(showingConnections ? BotanicalStyle.accent : BotanicalStyle.ink)
-            .accessibilityIdentifier("albumConnections")
         }
     }
 
-    private func header(close: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
-            Button("Voltar à árvore", systemImage: "chevron.left", action: close)
-                .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
-            Text(album.name).font(.title(.title3)).lineLimit(1)
+    private func focusedControls(photoCount: Int) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(selectionNames).font(.headline).lineLimit(1)
+                Text("\(photoCount) fotos").font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Voltar às pessoas", systemImage: "xmark") { setShowingConnections(false) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(GlassButtonStyle())
+                .accessibilityIdentifier("albumCloseConnections")
+        }
+        .glassPanel(cornerRadius: 22)
+    }
+
+    private func toggle(_ id: String) {
+        let graph = FusionAlbumActions.graph(for: album)
+        let next = graph.selection(selected, toggling: id)
+        incompatibleTap = !selected.isEmpty && !selected.contains(id) && next == [id] ? UUID() : nil
+        selected = next
+        locatedPerson = nil
+    }
+
+    private func setShowingConnections(_ visible: Bool) {
+        incompatibleTap = nil
+        locatedPerson = nil
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) { showingConnections = visible }
+    }
+
+    private func header(canSearch: Bool) -> some View {
+        HStack(spacing: 9) {
+            if showingLibrary {
+                Button("Voltar à rede", systemImage: "chevron.left") { showingLibrary = false }
+                    .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+            } else if let closeAlbum {
+                Button("Voltar à árvore", systemImage: "chevron.left", action: closeAlbum)
+                    .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.name).font(.title(.title3)).lineLimit(1)
+                Text(album.photoCountLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
             Spacer(minLength: 4)
-            Text("\(album.photos.count) de \(Album.capacity) fotos")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if canSearch && !showingLibrary {
+                Button("Buscar na rede", systemImage: "magnifyingglass") {
+                    locatedPerson = nil
+                    panel = .search
+                }
+                .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+                .accessibilityIdentifier("albumSearch")
+            }
             Button("Juntar fotos", systemImage: "plus") { panel = .photos }
                 .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
         }
@@ -220,48 +290,13 @@ struct FusionAlbumPreview: View {
         .frame(height: Self.headerHeight)
     }
 
-    @ViewBuilder private func photoFilter(_ graph: AlbumGraph, count: Int) -> some View {
-        let present = people.filter { graph.photoIDsByPerson[$0.id.uuidString] != nil }
-        let owner = present.first(where: \.isOwner)
-        let available = present.filter { !selected.contains($0.id.uuidString) }
-        if !selected.isEmpty || owner != nil {
-            HStack(spacing: 8) {
-                if selected.count > 1 {
-                    Text("\(count) fotos em comum").font(.headline)
-                } else if let current = present.first(where: { $0.id.uuidString == selected.first }) {
-                    if current.isOwner { Text("\(count) fotos com você").font(.headline) }
-                    else { Text("\(count) fotos com \(current.name)").font(.headline) }
-                }
-                Spacer(minLength: 4)
-                if !selected.isEmpty, !available.isEmpty {
-                    Menu {
-                        ForEach(available) { person in
-                            Button(person.isOwner ? String(localized: "Eu") : person.name) {
-                                selected.append(person.id.uuidString)
-                            }
-                        }
-                    } label: {
-                        Label("Adicionar pessoa ao foco", systemImage: "person.badge.plus")
-                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                    }
-                    .glassEffect(.regular, in: .circle)
-                }
-                if let owner, selected.isEmpty || selected == [owner.id.uuidString] {
-                    let isSelected = selected == [owner.id.uuidString]
-                    Button("Eu", systemImage: "person.crop.circle") {
-                        selected = isSelected ? [] : [owner.id.uuidString]
-                    }
-                    .buttonStyle(GlassButtonStyle())
-                    .foregroundStyle(isSelected ? BotanicalStyle.accent : BotanicalStyle.ink)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-                if !selected.isEmpty {
-                    Button("Limpar foco", systemImage: "xmark") { selected = [] }
-                        .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
-                }
-            }
-            .padding(.horizontal, 8)
+    private func library(_ photos: [Photo]) -> some View {
+        ScrollView {
+            AlbumPolaroidGrid(photos: photos, namespace: photoTransition) { photo in open(photo, in: photos) }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 20)
         }
+        .accessibilityIdentifier("albumLibraryGrid")
     }
 
     @ViewBuilder private var analysisStatus: some View {
@@ -319,4 +354,70 @@ struct FusionAlbumPreview: View {
         }
     }
 }
+
+private struct AlbumPersonSearch: View {
+    let people: [Person]
+    let locate: (Person) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var typing: Bool
+    @State private var query = ""
+
+    private func name(_ person: Person) -> String { person.isOwner ? String(localized: "Eu") : person.name }
+
+    private var matches: [Person] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return people.filter { term.isEmpty || name($0).localizedStandardContains(term) }
+            .sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 4) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Nome", text: $query)
+                        .focused($typing)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("albumSearchInput")
+                }
+                .glassPanel(cornerRadius: 18)
+                .padding(.horizontal, 18)
+                if matches.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else {
+                    List(matches) { person in
+                        Button { locate(person) } label: {
+                            HStack {
+                                Text(name(person))
+                                Spacer()
+                                Image(systemName: "scope").foregroundStyle(BotanicalStyle.accent)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Localiza a pessoa na rede")
+                        .accessibilityIdentifier("albumSearchResult")
+                        .listRowBackground(Color.clear)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .scrollDismissesKeyboard(.interactively)
+                }
+            }
+            .padding(.top, 10)
+            .background { BotanicalPaper().ignoresSafeArea() }
+            .navigationTitle("Pessoas")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
+            }
+        }
+        .task { typing = true }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 #endif

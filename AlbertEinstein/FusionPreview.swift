@@ -37,6 +37,7 @@ struct FusionPreview: View {
     @State private var openedAlbum: Album?
     @State private var forestInFocus = false
     @State private var albumObscured = false
+    @State private var albumHub: AlbumNetworkHub?
     @State private var drop: ForestDrop?
     @State private var shaking: Task<Void, Never>?
     @State private var fallenPhoto: ForestPhotoReference?
@@ -98,13 +99,15 @@ struct FusionPreview: View {
     private var forest: some View {
         GeometryReader { geometry in
             let visible = geometry.frame(in: .global)
-            let networkHeight = min(288, geometry.size.height * 0.39)
-            let hub = CGPoint(x: visible.midX, y: visible.minY + FusionAlbumPreview.headerHeight + networkHeight / 2)
+            let hub = albumHub ?? AlbumNetworkHub(
+                position: CGPoint(x: visible.midX, y: visible.minY + FusionAlbumPreview.headerHeight + 44), diameter: 63
+            )
             ZStack {
                 ForestSceneView(
                     trees: trees.enumerated().map { ForestTreeInfo(tree: $0.element, index: $0.offset) },
                     selectedID: selectedTree?.persistentModelID, drop: drop,
-                    nightID: openedAlbum?.tree?.persistentModelID, hubInWindow: hub, isInFocus: forestInFocus,
+                    nightID: openedAlbum?.tree?.persistentModelID, hubInWindow: hub.position,
+                    hubDiameter: hub.diameter, isInFocus: forestInFocus,
                     animates: phase == .active && !planting && !creating && !albumObscured && fallenPhoto == nil,
                     onSelect: { id in select(trees.first { $0.persistentModelID == id }) },
                     onOpenPhoto: { fallenPhoto = $0 }
@@ -113,8 +116,9 @@ struct FusionPreview: View {
                 .allowsHitTesting(openedAlbum == nil)
                 if let openedAlbum {
                     FusionAlbumPreview(
-                        album: openedAlbum, forestNetworkHeight: networkHeight, closeAlbum: closeAlbum,
-                        focusChanged: { forestInFocus = $0 }, presentationChanged: { albumObscured = $0 }
+                        album: openedAlbum, showsForest: true, closeAlbum: closeAlbum,
+                        focusChanged: { forestInFocus = $0 }, presentationChanged: { albumObscured = $0 },
+                        hubChanged: { albumHub = $0 }
                     )
                     .id(openedAlbum.persistentModelID)
                     .transition(.opacity)
@@ -256,12 +260,14 @@ struct FusionPreview: View {
         shaking?.cancel()
         drop = nil
         forestInFocus = false
+        albumHub = nil
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = album }
     }
 
     private func closeAlbum() {
         forestInFocus = false
         albumObscured = false
+        albumHub = nil
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = nil }
     }
 
@@ -292,7 +298,8 @@ struct FusionPreview: View {
             for (album, photo) in sample {
                 let id = photo.localIdentifier
                 let size = CGSize(width: 124, height: 124)
-                let frame = AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), photoSize: size) {
+                let frame = AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), photoSize: size,
+                                               noteData: photo.polaroidNote) {
                     if let image = images[id] { Image(uiImage: image).resizable().scaledToFill().frame(width: size.width, height: size.height) }
                     else { PhotoPlaceholder() }
                 }
@@ -331,11 +338,11 @@ private struct NewFusionAlbum: View {
         NavigationStack {
             Form {
                 TextField("Nome da rede", text: $name)
-                PhotosPicker(selection: $picked, maxSelectionCount: Album.capacity,
+                PhotosPicker(selection: $picked, maxSelectionCount: Album.photoLimit,
                              matching: .all(of: [.images, .not(.screenshots)]), photoLibrary: .shared()) {
                     Label("Escolher fotos", systemImage: "photo.on.rectangle")
                 }
-                Text("\(picked.count) de \(Album.capacity) fotos").foregroundStyle(.secondary)
+                Text("\(picked.count) de \(Album.photoLimit) fotos").foregroundStyle(.secondary)
                 if let notice { Text(notice).foregroundStyle(.secondary) }
                 if importing { ProgressView("Trazendo fotos") }
             }

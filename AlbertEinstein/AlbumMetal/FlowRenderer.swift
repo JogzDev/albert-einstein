@@ -1,15 +1,15 @@
 #if DEBUG
 import MetalKit
+import RedeKit
 
 /// Draws the designers' particles and three bloom levels over the prepared album curves.
 final class FlowRenderer: NSObject, MTKViewDelegate {
     private struct Geometry {
-        let edges: [MTLBuffer]
+        let edges: MTLBuffer
         let nodes: MTLBuffer
         let children: MTLBuffer
         let edgeCount: Int
         let nodeCount: Int
-        let growingEdge: Int?
         let riders: Int
         let particleCount: Int
     }
@@ -23,15 +23,15 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
     private let pipelines: FlowPipelines
     private let queue: MTLCommandQueue
     private let particles: MTLBuffer
-    private let frameLimit = 3
+    private static let particleCapacity = 52_000
     private let inflight = DispatchSemaphore(value: 3)
     private var graph: AlbumFlowScene?
+    private var camera: AlbumNetworkCamera?
     private var geometry: Geometry?
     private var targets: Targets?
     private var frame: UInt32 = 0
     private var time: Float = 0
     private var lastTime: CFTimeInterval?
-    private var growthStart: CFTimeInterval?
     private var didReport = false
 
     var hasCurves: Bool { geometry != nil }
@@ -40,7 +40,7 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
         FlowLayoutCheck.verify()
         guard let queue = pipelines.device.makeCommandQueue(),
               let particles = pipelines.device.makeBuffer(
-                length: 150_000 * MemoryLayout<GPUParticle>.stride, options: .storageModeShared
+                length: Self.particleCapacity * MemoryLayout<GPUParticle>.stride, options: .storageModeShared
               ) else { return nil }
         self.pipelines = pipelines
         self.queue = queue
@@ -49,31 +49,23 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
         super.init()
     }
 
-    func update(_ graph: AlbumFlowScene) {
+    func update(_ graph: AlbumFlowScene, camera: AlbumNetworkCamera) {
+        self.camera = camera
         guard self.graph != graph else { return }
-        if self.graph?.growingID != graph.growingID {
-            growthStart = graph.growingID == nil ? nil : CACurrentMediaTime()
-        }
         self.graph = graph
+        frame = 0
         didReport = false
         let data = graph.buffers()
-        guard !data.edges.isEmpty, let nodes = buffer(data.nodes),
+        guard let edges = buffer(data.edges), let nodes = buffer(data.nodes),
               let children = buffer(data.children.isEmpty ? [UInt32(0)] : data.children) else {
             geometry = nil
             return
         }
 
-        // Only a newly growing edge changes during playback. Triple-buffer its updates.
-        let slots = data.growing == nil ? 1 : frameLimit
-        let edgeBuffers = (0..<slots).compactMap { _ in buffer(data.edges) }
-        guard edgeBuffers.count == slots else {
-            geometry = nil
-            return
-        }
         geometry = Geometry(
-            edges: edgeBuffers, nodes: nodes, children: children, edgeCount: data.edges.count,
-            nodeCount: data.nodes.count, growingEdge: data.growing, riders: data.riders,
-            particleCount: min(150_000, data.riders + 1_400 + data.nodes.count * 190)
+            edges: edges, nodes: nodes, children: children, edgeCount: data.edges.count,
+            nodeCount: data.nodes.count, riders: data.riders,
+            particleCount: min(Self.particleCapacity, data.riders + 600 + data.nodes.count * 110)
         )
     }
 
@@ -89,7 +81,7 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard let geometry, view.bounds.width > 0, view.bounds.height > 0,
+        guard let geometry, let camera, view.bounds.width > 0, view.bounds.height > 0,
               inflight.wait(timeout: .now()) == .success else { return }
         let semaphore = inflight
         var submitted = false
@@ -102,16 +94,10 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
         lastTime = now
         time += dt
 
-        let edges = geometry.edges[Int(frame) % geometry.edges.count]
-        if let index = geometry.growingEdge, let growthStart {
-            let progress = Float(min(max((now - growthStart) / AlbumFlowScene.growthDuration, 0), 1))
-            edges.contents().bindMemory(to: GPUEdge.self, capacity: geometry.edgeCount)[index].growth =
-                1 - pow(1 - progress, 3)
-        }
-
         var uniforms = FlowUniforms()
         uniforms.viewSize = SIMD2(Float(view.bounds.width), Float(view.bounds.height))
-        uniforms.cam = uniforms.viewSize * 0.5
+        uniforms.cam = SIMD2(Float(camera.center.x), Float(camera.center.y))
+        uniforms.zoom = Float(camera.scale)
         uniforms.pixelScale = Float(drawable.texture.width) / uniforms.viewSize.x
         uniforms.time = time
         uniforms.dt = dt
@@ -120,14 +106,14 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
         uniforms.nodeCount = UInt32(geometry.nodeCount)
         uniforms.riderCount = UInt32(geometry.riders)
         uniforms.particleCount = UInt32(geometry.particleCount)
-        uniforms.intensity = 0.36
+        uniforms.intensity = 0.42
         frame &+= 1
 
         if let compute = commands.makeComputeCommandEncoder() {
             compute.setComputePipelineState(pipelines.compute)
             compute.setBuffer(particles, offset: 0, index: 0)
             compute.setBytes(&uniforms, length: MemoryLayout<FlowUniforms>.stride, index: 1)
-            compute.setBuffer(edges, offset: 0, index: 2)
+            compute.setBuffer(geometry.edges, offset: 0, index: 2)
             compute.setBuffer(geometry.children, offset: 0, index: 3)
             compute.setBuffer(geometry.nodes, offset: 0, index: 4)
             let width = min(pipelines.compute.maxTotalThreadsPerThreadgroup, 256)
@@ -143,7 +129,7 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
             render.setFragmentBytes(&uniforms, length: length, index: 0)
 
             render.setRenderPipelineState(pipelines.skeleton)
-            render.setVertexBuffer(edges, offset: 0, index: 1)
+            render.setVertexBuffer(geometry.edges, offset: 0, index: 1)
             render.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 82, instanceCount: geometry.edgeCount)
 
             render.setRenderPipelineState(pipelines.glow)

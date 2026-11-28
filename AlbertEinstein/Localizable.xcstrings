@@ -42,15 +42,7 @@
       }
     },
     "%lld de %lld fotos" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld de %lld fotos"
-          }
-        }
-      }
+      "extractionState" : "manual"
     },
     "%lld fotos" : {
       "extractionState" : "manual",
@@ -271,7 +263,7 @@
     "A busca pausou. Você pode retomar de onde parou." : {
       "extractionState" : "manual"
     },
-    "A rede já tem 30 fotos." : {
+    "A rede chegou ao limite de %lld fotos." : {
       "extractionState" : "manual"
     },
     "Abre a foto em comum" : {
@@ -281,6 +273,9 @@
 
     },
     "Abre a prévia no iPhone." : {
+      "extractionState" : "manual"
+    },
+    "Abre a polaroid" : {
       "extractionState" : "manual"
     },
     "Abrir foto" : {
@@ -367,10 +362,25 @@
     "Busca pausada" : {
       "extractionState" : "manual"
     },
+    "Afastar rede" : {
+      "extractionState" : "manual"
+    },
+    "Aproximar rede" : {
+      "extractionState" : "manual"
+    },
+    "Buscar na rede" : {
+      "extractionState" : "manual"
+    },
     "Buscar novas fotos" : {
       "extractionState" : "manual"
     },
     "Busque por %@ no seletor de fotos." : {
+      "extractionState" : "manual"
+    },
+    "À mão" : {
+      "extractionState" : "manual"
+    },
+    "Área de escrita à mão" : {
       "extractionState" : "manual"
     },
     "Cancelar" : {
@@ -395,7 +405,16 @@
     "Deslize do canto superior direito para abrir a Central de Controle." : {
       "extractionState" : "manual"
     },
+    "Desfazer traço" : {
+      "extractionState" : "manual"
+    },
+    "Digitar" : {
+      "extractionState" : "manual"
+    },
     "Em comum" : {
+      "extractionState" : "manual"
+    },
+    "Enquadrar rede" : {
       "extractionState" : "manual"
     },
     "Encerrar" : {
@@ -528,6 +547,21 @@
     "Esconder rostos" : {
 
     },
+    "Escreva com o dedo" : {
+      "extractionState" : "manual"
+    },
+    "Escreva na polaroid" : {
+      "extractionState" : "manual"
+    },
+    "Escrever" : {
+      "extractionState" : "manual"
+    },
+    "Escrever na polaroid" : {
+      "extractionState" : "manual"
+    },
+    "Escrita à mão" : {
+      "extractionState" : "manual"
+    },
     "Espécie" : {
 
     },
@@ -625,6 +659,12 @@
         }
       }
     },
+    "Localiza a pessoa na rede" : {
+      "extractionState" : "manual"
+    },
+    "Montando a rede" : {
+      "extractionState" : "manual"
+    },
     "Limpar foco" : {
       "extractionState" : "manual"
     },
@@ -654,6 +694,9 @@
     },
     "Não foi possível abrir suas árvores. Tente abrir o app de novo." : {
 
+    },
+    "Não foi possível guardar a anotação." : {
+      "extractionState" : "manual"
     },
     "Não foi possível preparar suas redes." : {
       "extractionState" : "stale",
@@ -892,6 +935,12 @@
     "Renomear" : {
 
     },
+    "Renomear pessoa" : {
+      "extractionState" : "manual"
+    },
+    "Este nome já está em uso." : {
+      "extractionState" : "manual"
+    },
     "Recolher conexões" : {
       "extractionState" : "manual"
     },
@@ -902,6 +951,12 @@
       "extractionState" : "manual"
     },
     "Rever sugestões adiadas (%lld)" : {
+      "extractionState" : "manual"
+    },
+    "Rede de pessoas" : {
+      "extractionState" : "manual"
+    },
+    "Sem fotos em comum nesta rede" : {
       "extractionState" : "manual"
     },
     "Revisar rostos" : {
@@ -1086,7 +1141,27 @@
     "Usar nome salvo" : {
       "extractionState" : "manual"
     },
-    "Ver conexões" : {
+    "Ver rede" : {
+      "extractionState" : "manual"
+    },
+    "Ver rede (%lld fotos)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : { "state" : "translated", "value" : "Ver rede (%lld foto)" }
+              },
+              "other" : {
+                "stringUnit" : { "state" : "translated", "value" : "Ver rede (%lld fotos)" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Voltar às pessoas" : {
       "extractionState" : "manual"
     },
     "Ver todas as fotos" : {
@@ -1104,6 +1179,9 @@
     },
     "Você é" : {
 
+    },
+    "Voltar à rede" : {
+      "extractionState" : "manual"
     },
     "Voltar à árvore" : {
       "extractionState" : "manual"

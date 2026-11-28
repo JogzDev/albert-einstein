@@ -12,8 +12,8 @@ final class AirPlayPresentation {
     private(set) var photos: [Photo] = []
     private(set) var people: [Person] = []
     private(set) var graph = AlbumGraph(photos: [], ownerIDs: [])
-    private(set) var person: Person?
-    private(set) var companion: Person?
+    private(set) var selectedPeople: [Person] = []
+    private(set) var showsFocusedNetwork = false
     private(set) var visiblePhotos: [Photo] = []
     private(set) var index = 0
     private(set) var photoOnTV: Photo?
@@ -21,7 +21,27 @@ final class AirPlayPresentation {
 
     var isConnected: Bool { !displays.isEmpty }
     var isPlaying: Bool { isOpen && isConnected && !isEnding }
-    var selection: [String] { [person, companion].compactMap { $0?.id.uuidString } }
+    var selection: [String] { selectedPeople.map(\.id.uuidString) }
+    var person: Person? { selectedPeople.first }
+    var companion: Person? { selectedPeople.dropFirst().first }
+    var focusedPhotos: [AlbumGraph.Photo] { showsFocusedNetwork ? graph.focusedPhotos(for: selection) : [] }
+    var availableCompanions: [Person] {
+        guard let anchor = selection.first else { return [] }
+        let selected = Set(selection)
+        let candidates = people.filter { person in
+            let id = person.id.uuidString
+            return id != anchor && (selected.contains(id) || selected.allSatisfy {
+                graph.sharedPhotoCounts[.init($0, id), default: 0] > 0
+            })
+        }
+        return candidates.sorted { a, b in
+            let countA = graph.sharedPhotoCounts[.init(anchor, a.id.uuidString), default: 0]
+            let countB = graph.sharedPhotoCounts[.init(anchor, b.id.uuidString), default: 0]
+            if countA != countB { return countA > countB }
+            let order = a.name.localizedStandardCompare(b.name)
+            return order == .orderedSame ? a.id.uuidString < b.id.uuidString : order == .orderedAscending
+        }
+    }
     var currentPhoto: Photo? { visiblePhotos.indices.contains(index) ? visiblePhotos[index] : nil }
     var oldestSharedPhoto: Photo? {
         guard let person, let other = companion ?? people.first(where: \.isOwner),
@@ -86,14 +106,48 @@ final class AirPlayPresentation {
     }
 
     func focus(_ person: Person?) {
-        self.person = person
-        include(nil)
+        setSelection(person.map { [$0] } ?? [])
     }
 
     func include(_ companion: Person?) {
-        self.companion = companion
-        let matching = graph.photoIDs(containingAll: selection)
-        visiblePhotos = matching.map { ids in photos.filter { ids.contains($0.localIdentifier) } } ?? photos
+        guard let person else { return }
+        guard let companion else { focus(person); return }
+        guard companion.id != person.id,
+              graph.sharedPhotoCounts[.init(person.id.uuidString, companion.id.uuidString), default: 0] > 0 else { return }
+        setSelection([person, companion])
+    }
+
+    func toggle(_ id: String) {
+        let next = graph.selection(selection, toggling: id)
+        setSelection(next.compactMap { id in people.first { $0.id.uuidString == id } })
+    }
+
+    func showNetwork() {
+        guard !selection.isEmpty else { return }
+        showsFocusedNetwork = true
+        displayNetwork()
+        refreshPhotos(Set(focusedPhotos.map(\.id)))
+    }
+
+    func showOverview() {
+        showsFocusedNetwork = false
+        displayNetwork()
+        refreshPhotos(graph.photoIDs(containingAll: selection))
+    }
+
+    func displayNetwork() {
+        photoOnTV = nil
+        fanIndex = nil
+    }
+
+    private func setSelection(_ people: [Person]) {
+        selectedPeople = people
+        showsFocusedNetwork = false
+        refreshPhotos(graph.photoIDs(containingAll: selection))
+    }
+
+    private func refreshPhotos(_ ids: Set<String>?) {
+        visiblePhotos = ids.map { ids in photos.filter { ids.contains($0.localIdentifier) } } ?? photos
         index = 0
         fanIndex = nil
     }

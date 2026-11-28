@@ -151,7 +151,7 @@ kernel void updateParticles(device Particle *particles [[buffer(0)]],
     uint s = hash32(gid * 747796405u + u.frame * 2891336453u + p.seed);
     float dt = u.dt;
 
-    bool unborn = (p.pad == 0u);
+    bool unborn = (p.pad == 0u || u.frame == 0u);
     p.age += dt;
 
     // Rider cuja aresta deixou de existir (rede reiniciada): morre.
@@ -162,10 +162,12 @@ kernel void updateParticles(device Particle *particles [[buffer(0)]],
         bool rider = u.edgeCount > 0u && gid < u.riderCount;
         if (rider) {
             float r = rnd(s);
-            uint e = 0;
-            for (uint i = 0; i < u.edgeCount; ++i) {
-                e = i;
-                if (edges[i].cdf >= r) break;
+            uint e = 0u;
+            uint end = u.edgeCount - 1u;
+            while (e < end) {
+                uint mid = (e + end) / 2u;
+                if (edges[mid].cdf < r) e = mid + 1u;
+                else end = mid;
             }
             Edge E = edges[e];
             p.kind = 0u;
@@ -398,7 +400,7 @@ vertex SkelOut skeletonVertex(uint vid [[vertex_id]],
     // Linha viva: pulsos de luz correm do núcleo para as pontas, contínuos entre ramos
     // (a fase usa a distância absoluta ao núcleo), como o fluxo das partículas.
     float dist = mix(e.dist0, e.dist1, t);
-    float wave = 0.5 + 0.5 * sin(dist * 0.045 - u.time * 2.4 + float(iid & 3u) * 0.7);
+    float wave = 0.5 + 0.5 * sin(dist * 0.045 - u.time * 2.4);
     float pulse = wave * wave * wave * wave;
 
     SkelOut o;

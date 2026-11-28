@@ -1,3 +1,4 @@
+import RedeKit
 import SwiftData
 import SwiftUI
 import UIKit
@@ -11,10 +12,14 @@ struct PhotoViewer: View {
     let close: () -> Void
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.modelContext) private var context
+    @Query private var notePhotos: [Photo]
     @State private var currentID: String
     @State private var zoomed = false
     @State private var showingFaces = false
     @State private var images = PhotoViewerImages()
+    @State private var writingOn: Photo?
+    @State private var renameNotice: UUID?
 
     init(
         ids: [String], dates: [String: Date], initialID: String,
@@ -27,6 +32,8 @@ struct PhotoViewer: View {
         self.select = select
         self.close = close
         _currentID = State(initialValue: initialID)
+        let noteIDs = polaroid ? ids : []
+        _notePhotos = Query(filter: #Predicate<Photo> { noteIDs.contains($0.localIdentifier) })
     }
 
     var body: some View {
@@ -75,22 +82,45 @@ struct PhotoViewer: View {
             .padding(.horizontal, 16)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(spacing: 8) {
-                pageButton("Foto anterior", symbol: "chevron.left", offset: -1)
-                Text(polaroid
-                     ? String(localized: "\((ids.firstIndex(of: currentID) ?? 0) + 1) de \(ids.count)")
-                     : PhotoCaption.label(dates[currentID]))
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityHidden(true)
-                pageButton("Próxima foto", symbol: "chevron.right", offset: 1)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    pageButton("Foto anterior", symbol: "chevron.left", offset: -1)
+                    Text(polaroid
+                         ? String(localized: "\((ids.firstIndex(of: currentID) ?? 0) + 1) de \(ids.count)")
+                         : PhotoCaption.label(dates[currentID]))
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(true)
+                    pageButton("Próxima foto", symbol: "chevron.right", offset: 1)
+                }
+                if polaroid, let photo = notePhotos.first(where: { $0.localIdentifier == currentID }) {
+                    Button("Escrever", systemImage: "signature") { writingOn = photo }
+                        .buttonStyle(GlassButtonStyle())
+                        .accessibilityIdentifier("polaroidWrite")
+                }
+                if renameNotice != nil, Undo.manager.canUndo,
+                   Undo.manager.undoActionName == String(localized: "Renomear") {
+                    Button("Desfazer", systemImage: "arrow.uturn.backward") {
+                        Undo.manager.undo()
+                        context.processPendingChanges()
+                        renameNotice = nil
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background { Color.black.ignoresSafeArea() }
+        .background {
+            #if DEBUG
+            if polaroid { PolaroidGrassBackdrop().ignoresSafeArea() }
+            else { Color.black.ignoresSafeArea() }
+            #else
+            Color.black.ignoresSafeArea()
+            #endif
+        }
         .foregroundStyle(BotanicalStyle.ink)
         .tint(BotanicalStyle.ink)
         .preferredColorScheme(.dark)
@@ -98,6 +128,16 @@ struct PhotoViewer: View {
         .onChange(of: currentID) { _, id in
             zoomed = false
             select(id)
+        }
+        .sheet(item: $writingOn) { photo in
+            PolaroidNoteEditor(note: PolaroidNote(data: photo.polaroidNote)) { data in
+                saveNote(data, on: photo)
+            }
+        }
+        .task(id: renameNotice) {
+            guard renameNotice != nil else { return }
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { renameNotice = nil }
         }
         .onDisappear { images.cancel() }
     }
@@ -113,17 +153,19 @@ struct PhotoViewer: View {
                 zoomChanged: { value in if id == currentID { zoomed = value } }
             )
             if showingFaces, !zoomed, id == currentID, let image {
-                PhotoFaces(photoID: id, imageSize: image.size)
+                PhotoFaces(photoID: id, imageSize: image.size) { renameNotice = UUID() }
             }
         }
         return Group {
             if polaroid {
                 GeometryReader { geometry in
                     let available = CGSize(width: max(44, geometry.size.width - 52),
-                                           height: max(44, geometry.size.height - 78))
+                                           height: max(44, geometry.size.height - 111))
                     let fit = PhotoFit.rect(imageSize: image?.size ?? CGSize(width: 1, height: 1),
                                             viewport: available).size
-                    AlbumPolaroidFrame(caption: dates[id].map(PhotoCaption.day), interactive: true, photoSize: fit) {
+                    let note = notePhotos.first { $0.localIdentifier == id }?.polaroidNote
+                    AlbumPolaroidFrame(caption: dates[id].map(PhotoCaption.day), interactive: true, photoSize: fit,
+                                       noteData: note) {
                         page
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -134,7 +176,9 @@ struct PhotoViewer: View {
         }
         .tag(id)
         // Hidden faces keep the page one adjustable element (VoiceOver pages by swiping up/down).
-        .accessibilityElement(children: showingFaces ? .contain : .ignore)
+        .accessibilityElement(children: showingFaces || (polaroid && notePhotos.contains {
+            $0.localIdentifier == id && $0.polaroidNote != nil
+        }) ? .contain : .ignore)
         .accessibilityLabel(PhotoCaption.label(dates[id]))
         .accessibilityValue("\((ids.firstIndex(of: id) ?? 0) + 1) de \(ids.count)")
         .accessibilityAdjustableAction { direction in
@@ -144,6 +188,16 @@ struct PhotoViewer: View {
             @unknown default: break
             }
         }
+    }
+
+    private func saveNote(_ data: Data?, on photo: Photo) {
+        guard !photo.isDeleted, photo.polaroidNote != data else { return }
+        let manager = context.undoManager
+        manager?.beginUndoGrouping()
+        photo.polaroidNote = data
+        context.processPendingChanges()
+        manager?.setActionName(String(localized: "Escrever na polaroid"))
+        manager?.endUndoGrouping()
     }
 
     private func pageButton(_ label: LocalizedStringKey, symbol: String, offset: Int) -> some View {
@@ -169,23 +223,26 @@ struct PhotoViewer: View {
 /// Only Vision's lower-left origin needs flipping; rotating the boxes again would misalign them.
 private struct PhotoFaces: View {
     let imageSize: CGSize
+    let didRename: () -> Void
     @Environment(\.modelContext) private var context
     @Query private var photos: [Photo]
     @Query(sort: \Person.name) private var people: [Person]
     @State private var faceToName: Face?
+    @State private var renameTarget: Person?
     @State private var naming = false
     @State private var name = ""
     @ScaledMetric(relativeTo: .caption) private var labelFontSize = 12
 
-    init(photoID: String, imageSize: CGSize) {
+    init(photoID: String, imageSize: CGSize, didRename: @escaping () -> Void) {
         self.imageSize = imageSize
+        self.didRename = didRename
         _photos = Query(filter: #Predicate<Photo> { $0.localIdentifier == photoID })
     }
 
     var body: some View {
         GeometryReader { geometry in
             let fitted = PhotoFit.rect(imageSize: imageSize, viewport: geometry.size)
-            let faces = photos.first?.faces ?? []
+            let faces = (photos.first?.faces ?? []).filter { !$0.isDeleted }
             let rects = faces.map { face in
                 let box = face.box
                 return CGRect(x: fitted.minX + box.minX * fitted.width,
@@ -194,36 +251,22 @@ private struct PhotoFaces: View {
             }
             let labelFont = UIFont.systemFont(ofSize: labelFontSize, weight: .semibold)
             let labelHeight = ceil(labelFont.lineHeight) + 8
-            let viewport = CGRect(origin: .zero, size: geometry.size)
+            let sizes: [CGSize?] = faces.map { face in
+                face.person.map { person in
+                    let width = ceil((person.name as NSString).size(withAttributes: [.font: labelFont]).width) + 14
+                    return CGSize(width: min(160, width), height: labelHeight)
+                }
+            }
+            let labels = FaceLabelLayout.place(faces: rects, sizes: sizes, in: fitted)
             ForEach(Array(zip(faces, rects)), id: \.0.id) { face, rect in
                 let center = CGPoint(
                     x: min(max(rect.midX, 22), geometry.size.width - 22),
                     y: min(max(rect.midY, 22), geometry.size.height - 22)
                 )
-                // Stop the capsule before a neighbouring face at the same height.
-                let neighbours = rects.filter { $0.maxY > rect.minY && $0.minY < rect.minY + labelHeight }
-                let leftEdge = neighbours.filter { $0.maxX <= rect.minX }.map(\.maxX).max() ?? 0
-                let rightEdge = neighbours.filter { $0.minX >= rect.maxX }.map(\.minX).min() ?? geometry.size.width
-                let leftSpace = max(0, rect.minX - leftEdge - 4)
-                let rightSpace = max(0, rightEdge - rect.maxX - 4)
-                let labelOnRight = rightSpace >= leftSpace
-                let nameWidth = ceil((face.person?.name ?? "").size(withAttributes: [.font: labelFont]).width) + 12
-                let desiredWidth = min(160, nameWidth, geometry.size.width)
-                let right = CGRect(x: rect.maxX + 4, y: rect.minY, width: desiredWidth, height: labelHeight)
-                let left = CGRect(x: rect.minX - desiredWidth - 4, y: rect.minY, width: desiredWidth, height: labelHeight)
-                let alignedX = min(max(0, rect.minX), geometry.size.width - desiredWidth)
-                let above = CGRect(x: alignedX, y: rect.minY - labelHeight - 4, width: desiredWidth, height: labelHeight)
-                let below = CGRect(x: alignedX, y: rect.maxY + 4, width: desiredWidth, height: labelHeight)
-                let candidates = (labelOnRight ? [right, left] : [left, right]) + [above, below]
-                let fallbackWidth = min(desiredWidth, max(24, labelOnRight ? rightSpace : leftSpace))
-                let fallbackX = labelOnRight ? rect.maxX + 4 : rect.minX - fallbackWidth - 4
-                let fallback = CGRect(x: min(max(0, fallbackX), geometry.size.width - fallbackWidth),
-                                      y: min(rect.minY, max(0, geometry.size.height - labelHeight)),
-                                      width: fallbackWidth, height: labelHeight)
-                let labelRect = candidates.first { candidate in
-                    viewport.contains(candidate) && !rects.contains { $0.intersects(candidate) }
-                } ?? fallback
                 Menu {
+                    if let person = face.person {
+                        Button("Renomear", systemImage: "pencil") { renameTarget = person }
+                    }
                     ForEach(people) { person in
                         Button { actions.assign([face], to: person) } label: {
                             Text(verbatim: person.name)
@@ -241,24 +284,6 @@ private struct PhotoFaces: View {
                     Rectangle()
                         .strokeBorder(BotanicalStyle.accent, lineWidth: 1.5)
                         .frame(width: rect.width, height: rect.height)
-                        .overlay(alignment: .topLeading) {
-                            if let person = face.person {
-                                Text(verbatim: person.name)
-                                    .font(.system(size: labelFontSize, weight: .semibold))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 4)
-                                    .frame(maxWidth: labelRect.width, minHeight: labelHeight, maxHeight: labelHeight)
-                                    .fixedSize(horizontal: true, vertical: true)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
-                                    .offset(x: labelRect.minX - rect.minX, y: labelRect.minY - rect.minY)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
                         // Keep the full touch target on screen without moving the face outline.
                         .offset(x: rect.midX - center.x, y: rect.midY - center.y)
                         .frame(minWidth: 44, minHeight: 44)
@@ -268,6 +293,11 @@ private struct PhotoFaces: View {
                 .foregroundStyle(BotanicalStyle.ink)
                 .accessibilityLabel(face.person.map { Text(verbatim: $0.name) } ?? Text("Rosto sem nome"))
                 .position(center)
+            }
+            ForEach(faces.indices, id: \.self) { index in
+                if let person = faces[index].person, let label = labels[index] {
+                    nameBadge(person.name, frame: label, face: rects[index])
+                }
             }
         }
         .alert("Nova pessoa", isPresented: $naming) {
@@ -283,6 +313,33 @@ private struct PhotoFaces: View {
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancelar", role: .cancel) { faceToName = nil }
         }
+        .sheet(item: $renameTarget) { PersonRenameSheet(person: $0, didRename: didRename) }
+    }
+
+    private func nameBadge(_ name: String, frame: CGRect, face: CGRect) -> some View {
+        let start = CGPoint(x: max(face.minX, min(face.maxX, frame.midX)),
+                            y: max(face.minY, min(face.maxY, frame.midY)))
+        let end = CGPoint(x: max(frame.minX, min(frame.maxX, face.midX)),
+                          y: max(frame.minY, min(frame.maxY, face.midY)))
+        return ZStack {
+            Path { path in
+                path.move(to: start)
+                path.addQuadCurve(to: end, control: CGPoint(x: (start.x + end.x) / 2 + 2,
+                                                            y: (start.y + end.y) / 2 - 2))
+            }
+            .stroke(BotanicalStyle.glow.opacity(0.8), lineWidth: 1)
+            Text(verbatim: name)
+                .font(.system(size: labelFontSize, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .frame(width: frame.width, height: frame.height)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                .position(x: frame.midX, y: frame.midY)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var actions: PeopleActions { PeopleActions(context: context, people: people) }

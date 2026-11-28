@@ -15,10 +15,10 @@ struct Polaroid<Photo: View, Strip: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack(alignment: .topLeading) {
-            shape.fill(Color(hex: 0xF2EFE8))
+            shape.fill(BotanicalStyle.polaroidPaper)
             window.offset(x: bezel, y: bezel)
             strip
-                .foregroundStyle(Color(hex: 0x302D28))
+                .foregroundStyle(BotanicalStyle.polaroidCaption)
                 .frame(width: photoSide, height: stripHeight * 0.86)
                 .offset(x: bezel, y: bezel + photoSide + stripHeight * 0.06)
         }

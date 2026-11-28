@@ -8,6 +8,7 @@ enum FusionChecks {
         let arguments = UserDefaults.standard
         if arguments.bool(forKey: "fusionCheckMigration") { try checkMigration(in: context) }
         guard arguments.bool(forKey: "demoAlbumNaming") else { return nil }
+        if arguments.bool(forKey: "fusionCheckAlbumSize") { return checkAlbumSize(in: context) }
         if arguments.bool(forKey: "demoAlbumCrowd") { return makeCrowdScenario(in: context) }
         let (album, people) = makeNamingScenario(in: context)
         if arguments.bool(forKey: "fusionCheckNaming") { await checkNaming(album, people: people, in: context) }
@@ -19,6 +20,56 @@ enum FusionChecks {
         return album
     }
 
+    private static func checkAlbumSize(in context: ModelContext) -> Album {
+        let initialCount = 48
+        let additionalCount = 44
+        let manager = context.undoManager
+        manager?.disableUndoRegistration()
+        let tree = Tree(name: "Lote de teste")
+        tree.didPrepareAlbums = true
+        context.insert(tree)
+        let photos = (0..<(initialCount + additionalCount)).map { index in
+            let photo = Photo(localIdentifier: "synthetic-batch-\(index)", date: .now.addingTimeInterval(Double(index)),
+                              latitude: nil, longitude: nil, tree: nil)
+            photo.analysisVersion = FaceAnalyzer.analysisVersion
+            context.insert(photo)
+            return photo
+        }
+        context.processPendingChanges()
+        manager?.enableUndoRegistration()
+        let actions = FusionAlbumActions(context: context, people: [])
+        let firstBatch = Array(photos.prefix(initialCount))
+        guard let album = actions.createAlbum("Importação em lote", in: tree, photos: firstBatch + [photos[0]]) else {
+            preconditionFailure("Creating the initial album failed")
+        }
+        precondition(album.photos.count == initialCount)
+        manager?.removeAllActions()
+
+        let secondBatch = Array(photos.dropFirst(initialCount))
+        let added = actions.addPhotos([photos[0]] + secondBatch + [photos[initialCount]], to: album)
+        let duplicateCount = actions.addPhotos(photos, to: album)
+        let limit = Album.photoLimit
+        precondition(added == limit - initialCount && duplicateCount == 0 && album.photos.count == limit)
+        precondition(Undo.manager.canUndo)
+        Undo.manager.undo()
+        context.processPendingChanges()
+        precondition(album.photos.count == initialCount)
+        Undo.manager.redo()
+        context.processPendingChanges()
+        precondition(album.orderedPhotos.map(\.localIdentifier) == photos.prefix(limit).reversed().map(\.localIdentifier))
+
+        let second = actions.createAlbum("Rede cheia", in: tree, photos: photos)
+        precondition(second?.photos.count == limit)
+        if let second {
+            second.photos = Array(photos.dropLast())
+            let addedToExisting = actions.addPhotos([photos[photos.count - 1]], to: second)
+            precondition(addedToExisting == 0 && second.photos.count == photos.count - 1)
+        }
+        NSLog("FUSION_ALBUM_SIZE passed initial=%d requested=%d added=%d total=%d existingOverflow=preserved undo=passed redo=passed",
+              initialCount, additionalCount, added, album.photos.count)
+        return album
+    }
+
     private static func makeCrowdScenario(in context: ModelContext) -> Album? {
         let tree = Tree(name: "Encontros")
         tree.didPrepareAlbums = true
@@ -26,7 +77,7 @@ enum FusionChecks {
         let names = ["Clara", "Bento", "Nina", "Raul", "Inês", "Mauro", "Sol", "Lia", "Noé", "Célia", "Dora"]
         let people = names.map { Person(name: $0) }
         for person in people { context.insert(person) }
-        let groups = [[0, 1, 2], [0, 3], [1, 3, 4], [5, 6, 7], [7, 8], [8, 9, 10]]
+        let groups = [[0, 1, 2], [0, 3], [1, 3, 4], [5, 6, 7], [7, 8], [8, 9, 10], [0], [1]]
         let photos = groups.enumerated().map { index, group in
             let photo = Photo(localIdentifier: "synthetic-crowd-\(index)", date: .now.addingTimeInterval(Double(index) * -86_400),
                               latitude: nil, longitude: nil, tree: nil)
@@ -52,15 +103,13 @@ enum FusionChecks {
         let named = faces.filter { $0.person != nil }.count
         // The fixture is produced by installing and running the app from main, with 42 synthetic moments.
         precondition(!Undo.isSessionOnly && trees.count == 1 && albums.count == 1 && photos.count == 42)
-        precondition(albums.first?.photos.count == 30 && photos.count { $0.albums.isEmpty } == 12)
+        precondition(albums.first?.photos.count == 42 && photos.allSatisfy { !$0.albums.isEmpty })
         precondition(faces.count == 84 && named == 84 && people.count == 12)
-        precondition(albums.first?.orderedPhotos.map(\.localIdentifier) == Array(photos.sorted {
-            ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
-        }.prefix(30)).map(\.localIdentifier))
+        precondition(albums.first?.orderedPhotos.map(\.localIdentifier) == photos.sorted(by: Album.isNewer).map(\.localIdentifier))
         try Album.prepareLegacyTrees(in: context)
         let after = try context.fetchCount(FetchDescriptor<Album>())
         precondition(after == 1)
-        NSLog("FUSION_MIGRATION passed trees=1 albums=1 photos=42 linked=30 indexed=12 named=84 people=12")
+        NSLog("FUSION_MIGRATION passed trees=1 albums=1 photos=42 linked=42 named=84 people=12")
     }
 
     private static func makeNamingScenario(in context: ModelContext) -> (Album, [Person]) {
@@ -130,8 +179,11 @@ enum FusionChecks {
         guard let tree = album.tree else { preconditionFailure("AirPlay fixture requires a tree") }
         let otherTree = Tree(name: "Família")
         let duplicate = Album(name: "Viagem", tree: tree)
+        let unconnected = Person(name: "Tina")
         context.insert(otherTree)
         context.insert(duplicate)
+        context.insert(unconnected)
+        album.orderedPhotos.first?.faces.first?.person = unconnected
         duplicate.photos = Array(album.orderedPhotos.suffix(1))
         context.processPendingChanges()
 
@@ -160,6 +212,10 @@ enum FusionChecks {
         guard let owner = presentation.people.first(where: \.isOwner) else {
             preconditionFailure("AirPlay fixture requires a confirmed owner")
         }
+        precondition(presentation.people.contains(unconnected))
+        precondition(presentation.availableCompanions.map(\.id) == [owner.id])
+        presentation.include(unconnected)
+        precondition(presentation.selection == [person.id.uuidString])
         presentation.include(owner)
         precondition(presentation.selection == [person.id.uuidString, owner.id.uuidString])
         precondition(presentation.visiblePhotos.map(\.localIdentifier) == ["synthetic-fusion-1"])
@@ -167,6 +223,14 @@ enum FusionChecks {
         presentation.presentCurrentPhoto()
         presentation.presentCurrentPhoto()
         precondition(!presentation.isPhotoOpen && presentation.fanIndex == 0)
+        presentation.focus(person)
+        presentation.toggle(owner.id.uuidString)
+        precondition(presentation.selection == [person.id.uuidString, owner.id.uuidString])
+        presentation.showNetwork()
+        precondition(presentation.showsFocusedNetwork && presentation.focusedPhotos.map(\.id) == ["synthetic-fusion-1"])
+        precondition(!presentation.isPhotoOpen && presentation.fanIndex == nil)
+        presentation.showOverview()
+        precondition(!presentation.showsFocusedNetwork)
         checkOldestSharedPhoto(presentation, in: album, person: person, owner: owner)
 
         presentation.select(otherTree)
@@ -181,7 +245,7 @@ enum FusionChecks {
         presentation.end()
         presentation.detach(display)
         precondition(!presentation.isOpen && presentation.trees.isEmpty)
-        NSLog("FUSION_AIRPLAY passed trees=2 uniquePhotos=3 filteredPhotos=2 sharedPhotos=1 privatePaging=1 resume=1 disconnected=1")
+        NSLog("FUSION_AIRPLAY passed trees=2 uniquePhotos=3 filteredPhotos=2 sharedPhotos=1 privatePaging=1 resume=1 disconnected=1 companions=filtered focusedNetwork=1")
     }
 
     private static func checkOldestSharedPhoto(

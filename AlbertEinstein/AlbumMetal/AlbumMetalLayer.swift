@@ -1,9 +1,11 @@
 #if DEBUG
 import MetalKit
+import RedeKit
 import SwiftUI
 
 struct AlbumMetalLayer: View {
     let graph: AlbumFlowScene
+    let camera: AlbumNetworkCamera
     let isVisible: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -12,8 +14,8 @@ struct AlbumMetalLayer: View {
     var body: some View {
         Color.clear
             .overlay {
-                if isVisible, phase == .active, !reduceMotion, let pipelines {
-                    MetalView(graph: graph, pipelines: pipelines)
+                if isVisible, !graph.strands.isEmpty, phase == .active, !reduceMotion, let pipelines {
+                    MetalView(graph: graph, camera: camera, pipelines: pipelines)
                 }
             }
             .task { pipelines = await MetalWarmup.pipelines.value }
@@ -23,6 +25,7 @@ struct AlbumMetalLayer: View {
 
     private struct MetalView: UIViewRepresentable {
         let graph: AlbumFlowScene
+        let camera: AlbumNetworkCamera
         let pipelines: FlowPipelines
 
         func makeUIView(context: Context) -> AlbumMTKView {
@@ -32,7 +35,7 @@ struct AlbumMetalLayer: View {
             view.backgroundColor = .clear
             view.colorPixelFormat = FlowPipelines.screenFormat
             view.autoResizeDrawable = false
-            view.preferredFramesPerSecond = 60
+            view.preferredFramesPerSecond = 30
             view.isPaused = true
             view.isUserInteractionEnabled = false
             view.renderer = FlowRenderer(pipelines: pipelines)
@@ -41,7 +44,7 @@ struct AlbumMetalLayer: View {
         }
 
         func updateUIView(_ view: AlbumMTKView, context: Context) {
-            view.renderer?.update(graph)
+            view.renderer?.update(graph, camera: camera)
             view.refresh()
         }
 

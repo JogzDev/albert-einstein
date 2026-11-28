@@ -1,6 +1,6 @@
 # Rede de Memórias · Albert Einstein
 
-Protótipo iOS do Challenge 4. A floresta reúne árvores e redes de fotos. Cada rede tem raízes de pessoas confirmadas. Ao selecionar pessoas e tocar em **Ver conexões**, as fotos em comum aparecem entre os participantes.
+Protótipo iOS do Challenge 4. A floresta reúne árvores e redes de fotos. Cada rede comporta até 60 fotos. Toque nos retratos e escolha **Ver rede** para abrir as polaroids. O foco individual mostra as fotos ao redor do retrato. No foco coletivo, a foto que reúne mais pessoas da seleção fica no centro. No AirPlay, a rede do iPhone serve de controle para a TV.
 
 ## Rodar no Xcode
 

@@ -463,6 +463,61 @@ private struct NamedPersonRow: View {
     }
 }
 
+struct PersonRenameSheet: View {
+    let person: Person
+    var didRename: () -> Void = {}
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Query private var people: [Person]
+    @State private var name: String
+    @FocusState private var typing: Bool
+
+    init(person: Person, didRename: @escaping () -> Void = {}) {
+        self.person = person
+        self.didRename = didRename
+        _name = State(initialValue: person.name)
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var inUse: Bool {
+        people.contains { $0.id != person.id && $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Nome", text: $name)
+                    .textContentType(.name)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .focused($typing)
+                    .accessibilityIdentifier("personRenameField")
+                if inUse { Text("Este nome já está em uso.").foregroundStyle(.secondary) }
+            }
+            .scrollContentBackground(.hidden)
+            .background { BotanicalPaper().ignoresSafeArea() }
+            .navigationTitle("Renomear pessoa")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Guardar") {
+                        let actions = PeopleActions(context: context, people: people)
+                        if actions.rename(person, to: trimmed, allowMerge: false) {
+                            didRename()
+                            dismiss()
+                        }
+                    }
+                    .disabled(trimmed.isEmpty || trimmed == person.name || inUse)
+                }
+            }
+        }
+        .task { typing = true }
+        .presentationDetents([.medium])
+    }
+}
+
 struct FaceThumbnail: View {
     let face: Face
     var side: CGFloat = 64

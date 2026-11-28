@@ -15,6 +15,8 @@ enum BotanicalStyle {
     /// Halo around light: threads, nodes, selected things.
     static let glow = Color(hex: 0xBFFFC4)
     static let sheet = Color(hex: 0x070D08)
+    static let polaroidPaper = Color(hex: 0xFAF9F6)
+    static let polaroidCaption = Color(hex: 0x302D28)
     /// Person threads: the luminous tones of the designers' forest (leaves, flowers, wings), all readable on black.
     static let palette: [Color] = [
         Color(hex: 0xB8FF9A),

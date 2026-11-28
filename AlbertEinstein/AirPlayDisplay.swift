@@ -26,58 +26,68 @@ struct AirPlayDisplay: View {
 
     private func screen(in geometry: GeometryProxy) -> some View {
         let size = geometry.size
-        let region = geometry.frame(in: .global)
-        let networkWidth = presentation.fanIndex == nil ? size.width : size.width * 0.53
-        let networkScale = max(1, size.height / 460)
-        let hub = CGPoint(x: region.minX + networkWidth / 2, y: region.midY)
-        let tree = presentation.tree
         return ZStack {
-            ForestSceneView(
-                trees: presentation.trees.enumerated().map { ForestTreeInfo(tree: $0.element, index: $0.offset) },
-                selectedID: tree?.persistentModelID, drop: nil, nightID: tree?.persistentModelID,
-                hubInWindow: hub, hubDiameter: 63 * networkScale, isInFocus: presentation.person != nil,
-                animates: phase != .background && !presentation.isPhotoOpen,
-                onSelect: { _ in }, onOpenPhoto: { _ in }
-            )
-            if let tree {
-                HStack(spacing: 0) {
-                    FusionNetworkPreview(
-                        photos: presentation.photos, personOrder: presentation.people.map { $0.id.uuidString },
-                        graph: presentation.graph, growing: nil, selected: .constant(presentation.selection),
-                        isVisible: !presentation.isPhotoOpen, showsForest: true, isInteractive: false
-                    )
-                    .frame(width: networkWidth / networkScale, height: size.height / networkScale)
-                    .scaleEffect(networkScale)
-                    .frame(width: networkWidth, height: size.height)
-                    if let index = presentation.fanIndex {
-                        fan(presentation.visiblePhotos, at: index)
-                            .padding(.trailing, size.width * 0.045)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(tree.name)
-                        .font(.system(size: max(22, size.height * 0.042), weight: .bold, design: .rounded))
-                    if let person = presentation.person {
-                        Text([person, presentation.companion].compactMap { $0?.name }.joined(separator: " + "))
-                            .font(.system(size: max(17, size.height * 0.027), weight: .semibold))
-                            .foregroundStyle(BotanicalStyle.accent)
-                    }
-                }
-                .foregroundStyle(BotanicalStyle.ink)
-                .padding(.horizontal, size.width * 0.055)
-                .padding(.vertical, size.height * 0.07)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let tree = presentation.tree {
+                treeStage(tree, size: size)
+            } else {
+                ForestSceneView(
+                    trees: presentation.trees.enumerated().map { ForestTreeInfo(tree: $0.element, index: $0.offset) },
+                    selectedID: nil, drop: nil, nightID: nil, hubInWindow: .zero, isInFocus: false,
+                    animates: phase != .background, onSelect: { _ in }, onOpenPhoto: { _ in }
+                )
             }
             if let photo = presentation.photoOnTV {
-                Color.black
+                PolaroidGrassBackdrop()
                 AirPlayPolaroid(
-                    photo: photo, viewport: CGSize(width: size.width * 0.86, height: size.height * 0.83),
+                    photo: photo, viewport: CGSize(width: size.width * 0.86, height: max(1, size.height * 0.90 - 90)),
                     isFullSize: true
                 )
                 .id(photo.localIdentifier)
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: presentation.isPhotoOpen)
+    }
+
+    private func treeStage(_ tree: Tree, size: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: size.height * 0.025) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(tree.name)
+                    .font(.system(size: max(22, size.height * 0.042), weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                if !presentation.selectedPeople.isEmpty {
+                    Text(presentation.selectedPeople.map(\.name).joined(separator: " + "))
+                        .font(.system(size: max(17, size.height * 0.027), weight: .semibold))
+                        .foregroundStyle(BotanicalStyle.accent)
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(BotanicalStyle.ink)
+
+            HStack(spacing: size.width * 0.025) {
+                GeometryReader { panel in
+                    let frame = panel.size
+                    let scale = max(1, min(frame.width / 560, frame.height / 420))
+                    FusionNetworkPreview(
+                        photos: presentation.photos, personOrder: presentation.people.map { $0.id.uuidString },
+                        graph: presentation.graph, growing: nil, selected: presentation.selection,
+                        isVisible: !presentation.isPhotoOpen, isInteractive: false,
+                        focusedPhotos: presentation.focusedPhotos
+                    )
+                    .frame(width: frame.width / scale, height: frame.height / scale)
+                    .scaleEffect(scale)
+                    .frame(width: frame.width, height: frame.height)
+                    .clipped()
+                }
+                if let index = presentation.fanIndex {
+                    fan(presentation.visiblePhotos, at: index)
+                        .background { PolaroidGrassBackdrop().clipShape(.rect(cornerRadius: 28)) }
+                }
+            }
+        }
+        .padding(.horizontal, size.width * 0.055)
+        .padding(.vertical, size.height * 0.07)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { BotanicalPaper() }
     }
 
     private func fan(_ photos: [Photo], at index: Int) -> some View {
@@ -114,7 +124,8 @@ struct AirPlayPolaroid: View {
         let size = isFullSize
             ? PhotoFit.rect(imageSize: image?.size ?? CGSize(width: 1, height: 1), viewport: viewport).size
             : viewport
-        AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), interactive: isFullSize, photoSize: size) {
+        AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), interactive: isFullSize, photoSize: size,
+                           noteData: photo.polaroidNote) {
             if let image {
                 Image(uiImage: image)
                     .resizable()

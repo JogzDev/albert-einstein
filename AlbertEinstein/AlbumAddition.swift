@@ -29,7 +29,6 @@ struct AlbumAddition: View {
     private enum Mode: Hashable { case gallery, people }
     private static let reviewPageSize = 8
     private var actions: FusionAlbumActions { .init(context: context, people: people) }
-    private var remaining: Int { max(0, Album.capacity - album.photos.count) }
 
     init(album: Album, searchName: String? = nil, startsWithPeople: Bool = false, didChange: @escaping (Person?) -> Void) {
         self.album = album
@@ -51,7 +50,7 @@ struct AlbumAddition: View {
                     if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                     if mode == .gallery { gallery }
                     if mode == .people {
-                        if remaining > 0, let person = lastConfirmed, !person.isDeleted,
+                        if album.remainingPhotoSlots > 0, let person = lastConfirmed, !person.isDeleted,
                            !AlbumDiscoveries.photos(of: person, outside: album).isEmpty {
                             NavigationLink("Escolher fotos de \(person.name)", value: person)
                                 .buttonStyle(AccentButtonStyle())
@@ -97,7 +96,7 @@ struct AlbumAddition: View {
                     Button("Fechar", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Text("\(album.photos.count) de \(Album.capacity) fotos").font(.caption)
+                    Text(album.photoCountLabel).font(.caption)
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -151,10 +150,10 @@ struct AlbumAddition: View {
         VStack(alignment: .leading, spacing: 12) {
             if importing {
                 ProgressView("Trazendo fotos")
-            } else if remaining > 0 {
+            } else if album.remainingPhotoSlots > 0 {
                 galleryPicker
             } else {
-                Text("A rede já tem 30 fotos.").foregroundStyle(.secondary)
+                Text("A rede chegou ao limite de \(Album.photoLimit) fotos.").foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,7 +161,7 @@ struct AlbumAddition: View {
     }
 
     @ViewBuilder private var galleryPicker: some View {
-        let picker = PhotosPicker(selection: $picked, maxSelectionCount: remaining,
+        let picker = PhotosPicker(selection: $picked, maxSelectionCount: album.remainingPhotoSlots,
                                   matching: .all(of: [.images, .not(.screenshots)]), photoLibrary: .shared()) {
             Label("Escolher fotos na Galeria", systemImage: "photo.on.rectangle")
         }.buttonStyle(AccentButtonStyle())
@@ -365,7 +364,8 @@ struct AlbumAddition: View {
             if first != second { return first }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
-        let entries = ordered.map { (person: $0, photos: AlbumDiscoveries.photos(of: $0, outside: album)) }
+        let entries = (album.remainingPhotoSlots > 0 ? ordered : [])
+            .map { (person: $0, photos: AlbumDiscoveries.photos(of: $0, outside: album)) }
             .filter { !$0.photos.isEmpty }
         return VStack(alignment: .leading, spacing: 10) {
             if !entries.isEmpty {
@@ -427,7 +427,7 @@ private struct PersonPhotoPicker: View {
 
     var body: some View {
         let photos = AlbumDiscoveries.photos(of: person, outside: album)
-        let remaining = max(0, Album.capacity - album.photos.count)
+        let remaining = album.remainingPhotoSlots
         let bringTitle: LocalizedStringKey = selected.isEmpty ? "Trazer fotos" : "Trazer \(selected.count) fotos"
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {

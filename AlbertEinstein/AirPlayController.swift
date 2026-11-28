@@ -1,4 +1,5 @@
 #if DEBUG
+import SwiftData
 import SwiftUI
 import UIKit
 
@@ -7,6 +8,7 @@ struct AirPlayController: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var previousIdleTimerSetting: Bool?
+    @State private var showingPhotos = false
 
     var body: some View {
         NavigationStack {
@@ -15,15 +17,23 @@ struct AirPlayController: View {
                 .navigationTitle(presentation.tree.map { Text($0.name) } ?? Text("Controle da TV"))
                 .navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .bottom) {
-                    if presentation.isPlaying && presentation.currentPhoto != nil {
+                    if presentation.isPlaying && showingPhotos && presentation.currentPhoto != nil {
                         photoControls
                     }
                 }
                 .toolbar {
                     if presentation.isPlaying && presentation.tree != nil {
                         ToolbarItem(placement: .topBarLeading) {
-                            Button("Voltar à floresta", systemImage: "chevron.left") { presentation.select(nil) }
+                            if showingPhotos {
+                                Button("Voltar à rede", systemImage: "chevron.left") {
+                                    showingPhotos = false
+                                    presentation.displayNetwork()
+                                }
                                 .labelStyle(.iconOnly)
+                            } else {
+                                Button("Voltar à floresta", systemImage: "chevron.left") { presentation.select(nil) }
+                                    .labelStyle(.iconOnly)
+                            }
                         }
                     }
                     if !presentation.isEnding {
@@ -47,16 +57,19 @@ struct AirPlayController: View {
                 restoreIdleTimer()
             }
         }
+        .onChange(of: presentation.tree?.persistentModelID) { showingPhotos = false }
         .onDisappear(perform: restoreIdleTimer)
     }
 
     @ViewBuilder
     private var content: some View {
         if presentation.isPlaying && !presentation.photos.isEmpty {
-            ScrollView {
-                photoRemote
+            if showingPhotos {
+                ScrollView { photoRemote }
+                    .scrollBounceBehavior(.basedOnSize)
+            } else {
+                networkRemote
             }
-            .scrollBounceBehavior(.basedOnSize)
         } else {
             List {
                 if presentation.isEnding {
@@ -114,55 +127,92 @@ struct AirPlayController: View {
         }
     }
 
+    private var networkRemote: some View {
+        VStack(spacing: 8) {
+            FusionNetworkPreview(
+                photos: presentation.photos, personOrder: presentation.people.map { $0.id.uuidString },
+                graph: presentation.graph, growing: nil, selected: presentation.selection,
+                isVisible: true, focusedPhotos: presentation.focusedPhotos, selectPerson: presentation.toggle,
+                openPhoto: { id in
+                    if let photo = presentation.visiblePhotos.first(where: { $0.localIdentifier == id }) {
+                        presentation.preview(photo)
+                        showingPhotos = true
+                    }
+                }
+            )
+            .frame(maxHeight: .infinity)
+            .padding(.horizontal, 16)
+
+            HStack(spacing: 10) {
+                if let person = presentation.person {
+                    Text(presentation.selectedPeople.map(\.name).joined(separator: ", "))
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if presentation.showsFocusedNetwork {
+                        photosButton
+                        Button("Voltar às pessoas", systemImage: "xmark", action: presentation.showOverview)
+                            .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+                    } else {
+                        companions(for: person)
+                        Button("Ver rede", systemImage: "point.3.connected.trianglepath.dotted", action: presentation.showNetwork)
+                            .buttonStyle(AccentButtonStyle())
+                            .accessibilityIdentifier("airPlayShowNetwork")
+                    }
+                } else {
+                    Spacer()
+                    photosButton
+                }
+            }
+            .frame(minHeight: 62)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private var photosButton: some View {
+        Button("Fotos da rede", systemImage: "photo.on.rectangle.angled") { showingPhotos = true }
+            .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+            .accessibilityIdentifier("airPlayOpenPhotos")
+    }
+
+    @ViewBuilder
+    private func companions(for person: Person) -> some View {
+        let available = presentation.availableCompanions
+        if !available.isEmpty {
+            Menu {
+                if presentation.companion != nil {
+                    Button("Só \(person.name)") { presentation.focus(person) }
+                }
+                ForEach(available) { candidate in
+                    let id = candidate.id.uuidString
+                    Button {
+                        presentation.toggle(id)
+                    } label: {
+                        if presentation.selection.contains(id) {
+                            Label(candidate.name, systemImage: "checkmark")
+                        } else {
+                            Text(candidate.name)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "person.2").frame(minWidth: 44, minHeight: 44)
+                    .glassEffect(.regular, in: .circle)
+            }
+            .accessibilityLabel("Em comum")
+            .accessibilityIdentifier("airPlayCompanions")
+        }
+    }
+
     private var photoRemote: some View {
         let suggestion = presentation.oldestSharedPhoto
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Pessoas").font(.title(.headline)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if let person = presentation.person, presentation.people.count > 1 {
-                    Menu {
-                        if presentation.companion != nil {
-                            Button("Só \(person.name)") { presentation.include(nil) }
-                        }
-                        ForEach(presentation.people.filter { $0.id != person.id }, id: \.id) { companion in
-                            Button {
-                                presentation.include(companion)
-                            } label: {
-                                if companion.id == presentation.companion?.id {
-                                    Label(companion.name, systemImage: "checkmark")
-                                } else {
-                                    Text(companion.name)
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Em comum", systemImage: "person.2")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(presentation.companion == nil ? BotanicalStyle.ink : BotanicalStyle.accent)
-                            .frame(minHeight: 44)
-                    }
-                }
-            }
-            .padding(.horizontal, 20)
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
-                    personButton(nil)
-                    ForEach(presentation.people, id: \.id) { person in
-                        personButton(person)
-                    }
-                }
-                .padding(.horizontal, 20)
-            }
-            .scrollIndicators(.hidden)
             if let suggestion, let date = suggestion.date {
                 oldestPhotoSuggestion(suggestion, date: date)
             }
             if let photo = presentation.currentPhoto {
                 photoPreview(photo, hasSuggestion: suggestion != nil)
-            } else {
-                ContentUnavailableView("Nenhuma foto em comum", systemImage: "person.2")
-                    .frame(minHeight: 200)
             }
         }
         .padding(.vertical, 14)
@@ -252,29 +302,6 @@ struct AirPlayController: View {
         }
         .glassPanel()
         .padding([.horizontal, .bottom], 16)
-    }
-
-    private func personButton(_ person: Person?) -> some View {
-        let isPrimary = presentation.person?.id == person?.id
-        let selected = isPrimary || (person != nil && presentation.companion?.id == person?.id)
-        return Button {
-            if !isPrimary || presentation.companion != nil { presentation.focus(person) }
-        } label: {
-            Group {
-                if let person {
-                    Label(person.name, systemImage: "person.crop.circle")
-                } else {
-                    Label("Todas as fotos", systemImage: "photo.on.rectangle.angled")
-                }
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .foregroundStyle(selected ? Color.black : BotanicalStyle.ink)
-            .background(selected ? BotanicalStyle.accent : .white.opacity(0.1), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func pageButton(_ title: LocalizedStringKey, systemImage: String, offset: Int) -> some View {

@@ -1,23 +1,26 @@
 import SwiftUI
 
-/// The metal stays still on the fan. The larger card responds to a drag across its margin.
+/// Instant-photo paper with a wider caption strip. The larger print can tilt from the strip.
 struct AlbumPolaroidFrame<Content: View>: View {
     let caption: String?
     var interactive = false
     var photoSize: CGSize?
+    var noteData: Data?
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tilt: CGSize = .zero
 
     var body: some View {
         let border: CGFloat = interactive ? 9 : 5
+        let shape = RoundedRectangle(cornerRadius: interactive ? 8 : 5)
+        let note = PolaroidNote(data: noteData)
+        let footer = margin(note).frame(height: interactive ? 78 : 32, alignment: .bottom)
         VStack(alignment: .leading, spacing: 0) {
             content()
                 .frame(width: photoSize?.width, height: photoSize?.height)
                 .clipShape(.rect(cornerRadius: 2))
             if interactive {
-                margin
-                    .frame(height: 44)
+                footer
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 2)
                         .onChanged { value in
@@ -27,16 +30,15 @@ struct AlbumPolaroidFrame<Content: View>: View {
                         }
                         .onEnded { _ in withAnimation(.easeOut(duration: 0.26)) { tilt = .zero } })
             } else {
-                margin.frame(height: 24)
+                footer
             }
         }
         .padding([.top, .horizontal], border)
         .frame(width: photoSize.map { $0.width + 2 * border })
-        .background { surface }
-        .clipShape(.rect(cornerRadius: interactive ? 8 : 5))
+        .background(BotanicalStyle.polaroidPaper, in: shape)
+        .clipShape(shape)
         .overlay {
-            RoundedRectangle(cornerRadius: interactive ? 8 : 5)
-                .strokeBorder(.white.opacity(0.28), lineWidth: 0.7)
+            shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.7)
                 .allowsHitTesting(false)
         }
         .rotation3DEffect(.degrees(Double(tilt.width) * 13), axis: (x: 0, y: 1, z: 0))
@@ -44,103 +46,88 @@ struct AlbumPolaroidFrame<Content: View>: View {
         .shadow(color: .black.opacity(0.48), radius: interactive ? 20 : 7, y: interactive ? 12 : 4)
     }
 
-    private var margin: some View {
-        HStack {
-            if let caption {
+    private func margin(_ note: PolaroidNote) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !note.text.isEmpty {
+                Text(verbatim: note.text)
+                    .lineLimit(interactive ? 2 : 1)
+                    .accessibilityIdentifier("polaroidSavedText")
+            }
+            if !note.strokes.isEmpty {
+                PolaroidInk(strokes: note.strokes)
+                    .stroke(BotanicalStyle.polaroidCaption,
+                            style: .init(lineWidth: interactive ? 1.8 : 1.1, lineCap: .round, lineJoin: .round))
+                    .frame(height: interactive ? (note.text.isEmpty ? 56 : 30) : 12)
+                    .accessibilityLabel("Escrita à mão")
+            }
+            if note.isEmpty, let caption {
                 Text(caption).lineLimit(1).minimumScaleFactor(0.8)
             }
-            Spacer(minLength: 0)
         }
-        .font((interactive ? Font.footnote : .caption2).weight(.semibold))
-        .foregroundStyle(Color(hex: 0x17251C))
-        .padding(.horizontal, 2)
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var surface: some View {
-        if interactive {
-            GeometryReader { geometry in
-                Rectangle()
-                    .fill(Color(hex: 0xACB7AF))
-                    .colorEffect(ShaderLibrary.metalFoil(
-                        .float2(Float(geometry.size.width), Float(geometry.size.height)),
-                        .float2(Float(tilt.width), Float(tilt.height))
-                    ))
-            }
-        } else {
-            LinearGradient(
-                colors: [Color(hex: 0x8B9B90), Color(hex: 0xD7E1D8), Color(hex: 0xAAB8AD), Color(hex: 0xCAD6CC)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-        }
+        .font((interactive ? Font.footnote : .caption2).weight(.medium))
+        .foregroundStyle(BotanicalStyle.polaroidCaption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 3)
+        .padding(.bottom, interactive ? 11 : 4)
+        .accessibilityHidden(note.isEmpty)
     }
 }
 
 #if DEBUG
-struct AlbumPolaroidFan: View {
+struct PolaroidGrassBackdrop: View {
+    private static let grass = ForestCoordinator.grassTexture()
+
+    var body: some View {
+        Image(uiImage: Self.grass)
+            .resizable(resizingMode: .tile)
+            .overlay {
+                RadialGradient(colors: [.clear, .black.opacity(0.62)], center: .center,
+                               startRadius: 90, endRadius: 550)
+            }
+            .overlay {
+                LinearGradient(colors: [.black.opacity(0.62), .clear, .clear, .black.opacity(0.56)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct AlbumPolaroidGrid: View {
     let photos: [Photo]
-    let selection: [String]
     let namespace: Namespace.ID
     let open: (Photo) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicType
-    @State private var revealing = false
 
     var body: some View {
-        GeometryReader { geometry in
-            let arcSize = fanSize
-            let spacing: CGFloat = 7
-            let room = geometry.size.width - 32 - CGFloat(arcSize - 1) * spacing
-            let width = max(44, min(150, room / CGFloat(arcSize)))
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .center, spacing: spacing) {
-                    ForEach(Array(photos.enumerated()), id: \.element.localIdentifier) { index, photo in
-                        let turn = arcSize == 1 ? 0 : 2 * Double(index % arcSize) / Double(arcSize - 1) - 1
-                        Button {
-                            open(photo)
-                        } label: {
-                            AlbumPolaroidFrame(caption: photo.date?.formatted(
-                                .dateTime.day().month(.abbreviated).locale(Locale(identifier: "pt_BR"))
-                            )) {
-                                AssetThumbnail(localIdentifier: photo.localIdentifier, specimen: true)
-                            }
-                            .frame(width: width)
-                            .rotationEffect(.degrees(dynamicType.isAccessibilitySize ? 0 : turn * 8))
-                            .offset(y: cardOffset(turn, firstArc: index < arcSize))
-                            .opacity(revealing && index < arcSize ? 0.35 : 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(PhotoCaption.label(photo.date))
-                        .matchedTransitionSource(id: photo.localIdentifier, in: namespace)
+        LazyVGrid(columns: columns, spacing: 14) {
+            ForEach(photos, id: \.localIdentifier) { photo in
+                Button {
+                    open(photo)
+                } label: {
+                    AlbumPolaroidFrame(caption: photo.date?.formatted(
+                        .dateTime.day().month(.abbreviated).locale(Locale(identifier: "pt_BR"))
+                    ), noteData: photo.polaroidNote) {
+                        AssetThumbnail(localIdentifier: photo.localIdentifier, specimen: true)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 15)
+                .buttonStyle(.plain)
+                .accessibilityLabel(PhotoCaption.label(photo.date))
+                .matchedTransitionSource(id: photo.localIdentifier, in: namespace)
             }
-            .defaultScrollAnchor(.center, for: .alignment)
-            .id(selection)
         }
-        .frame(height: dynamicType.isAccessibilitySize ? 213 : 184)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Fotos da rede")
-        .task(id: selection) {
-            guard !reduceMotion else { return }
-            revealing = true
-            try? await Task.sleep(for: .milliseconds(30))
-            guard !Task.isCancelled else { return }
-            withAnimation(.spring(duration: 0.39, bounce: 0.12)) { revealing = false }
-        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: photos.map(\.localIdentifier))
     }
 
-    private var fanSize: Int {
-        if dynamicType.isAccessibilitySize { return max(1, min(photos.count, 2)) }
-        return photos.count == 4 ? 4 : max(1, min(photos.count, 3))
-    }
-
-    private func cardOffset(_ turn: Double, firstArc: Bool) -> CGFloat {
-        let resting = dynamicType.isAccessibilitySize ? 0 : abs(turn) * 7
-        return resting + (revealing && firstArc ? -22 : 0)
+    private var columns: [GridItem] {
+        let count = max(1, min(photos.count, dynamicType.isAccessibilitySize ? 2 : 3))
+        return Array(repeating: GridItem(.flexible(minimum: 44, maximum: 148), spacing: 10), count: count)
     }
 }
 #endif
