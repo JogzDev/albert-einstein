@@ -112,12 +112,10 @@ enum Undo {
 
 extension UIWindow {
     override open func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-        #if DEBUG
-        if FusionPreview.isEnabled {
+        if !AlbertEinsteinApp.opensLegacyDiagnostics {
             if motion == .motionShake { NotificationCenter.default.post(name: .fusionDeviceDidShake, object: nil) }
             return super.motionEnded(motion, with: event)
         }
-        #endif
         var top = rootViewController
         while let presented = top?.presentedViewController { top = presented }
         let undo = Undo.manager

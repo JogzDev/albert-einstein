@@ -1,4 +1,3 @@
-#if DEBUG
 import RedeKit
 import SwiftData
 import SwiftUI
@@ -9,6 +8,7 @@ struct FusionAlbumPreview: View {
     let album: Album
     var showsForest = false
     var closeAlbum: (() -> Void)? = nil
+    var initialImport: FusionAlbumActions.ImportResult? = nil
     var focusChanged: (Bool) -> Void = { _ in }
     var presentationChanged: (Bool) -> Void = { _ in }
     var hubChanged: ((AlbumNetworkHub) -> Void)?
@@ -16,7 +16,8 @@ struct FusionAlbumPreview: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var people: [Person]
-    @State private var undoNotice: UUID?
+    @State private var undoNotice: UndoNotice?
+    @State private var showedInitialImport = false
     @State private var growing: String?
     @State private var pendingGrowth: String?
     @State private var selected: [String] = []
@@ -29,10 +30,11 @@ struct FusionAlbumPreview: View {
     @State private var renameTarget: Person?
     @State private var analysisRun: UUID?
     @State private var analysisRetry = 0
+    @State private var analysisReport = FusionAlbumActions.AnalysisReport()
     @State private var rejectedPhotos = 0
     @Namespace private var photoTransition
 
-    #if targetEnvironment(simulator)
+    #if DEBUG && targetEnvironment(simulator)
     @State private var ranPresentationDemo = false
     @State private var replayedDemo = false
     #endif
@@ -46,6 +48,12 @@ struct FusionAlbumPreview: View {
     private struct AnalysisRequest: Hashable {
         let ids: [String]
         let retry: Int
+    }
+
+    private struct UndoNotice {
+        let id = UUID()
+        var imported: FusionAlbumActions.ImportResult? = nil
+        var closesAlbum = false
     }
 
     private enum Panel: String, Identifiable {
@@ -108,14 +116,14 @@ struct FusionAlbumPreview: View {
                 }
             } else {
                 AlbumAddition(album: album, searchName: selected.count == 1 ? nameOfSelection : nil,
-                              startsWithPeople: route == .faces) { person in
+                              startsWithPeople: route == .faces) { person, imported in
                     if let person { didName(person, before: graph) }
-                    else { undoNotice = UUID() }
+                    if let imported { undoNotice = UndoNotice(imported: imported) }
                 }
             }
         }
         .sheet(item: $renameTarget) { person in
-            PersonRenameSheet(person: person) { undoNotice = UUID() }
+            PersonRenameSheet(person: person) { undoNotice = UndoNotice() }
         }
         .fullScreenCover(item: $openedPhoto) { photo in
             PhotoPresentation(sourceID: photo.id, namespace: photoTransition) { close in
@@ -139,7 +147,12 @@ struct FusionAlbumPreview: View {
             if !Task.isCancelled { incompatibleTap = nil }
         }
         .task(id: request) { await analyze() }
-        #if targetEnvironment(simulator)
+        .task {
+            guard let initialImport, !showedInitialImport else { return }
+            showedInitialImport = true
+            undoNotice = UndoNotice(imported: initialImport, closesAlbum: true)
+        }
+        #if DEBUG && targetEnvironment(simulator)
         .task(id: unnamedCount) {
             let defaults = UserDefaults.standard
             guard defaults.bool(forKey: "demoAlbumNaming"), defaults.bool(forKey: "demoAlbumAnimation"),
@@ -173,24 +186,45 @@ struct FusionAlbumPreview: View {
             try? await Task.sleep(for: .seconds(0.9))
             if !Task.isCancelled { growing = nil }
         }
-        .task(id: undoNotice) {
+        .task(id: undoNotice?.id) {
             guard undoNotice != nil else { return }
             try? await Task.sleep(for: .seconds(8))
             if !Task.isCancelled { undoNotice = nil }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if panel == nil, undoNotice != nil, Undo.manager.canUndo {
-                Button("Desfazer", systemImage: "arrow.uturn.backward") {
-                    growing = nil
-                    Undo.manager.undo()
-                    context.processPendingChanges()
-                    undoNotice = nil
-                    rejectedPhotos = 0
-                }
-                .buttonStyle(GlassButtonStyle())
-                .padding(.bottom, 5)
+            if panel == nil, let undoNotice, Undo.manager.canUndo {
+                undoControls(undoNotice)
             }
         }
+    }
+
+    private func undoControls(_ notice: UndoNotice) -> some View {
+        VStack(spacing: 6) {
+            if let imported = notice.imported, !imported.sources.isEmpty || imported.overflow > 0 {
+                VStack(spacing: 4) {
+                    ForEach(Array(imported.sources.enumerated()), id: \.offset) { entry in
+                        Text("\(entry.element.count) fotos vieram de \(entry.element.name)")
+                    }
+                    if imported.overflow > 0 {
+                        Text("\(imported.overflow) fotos ficaram onde estavam.")
+                    }
+                }
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .glassPanel(cornerRadius: 16)
+            }
+            Button("Desfazer", systemImage: "arrow.uturn.backward") {
+                growing = nil
+                if notice.closesAlbum, Undo.manager.undoActionName == String(localized: "Criar rede") { closeAlbum?() }
+                Undo.manager.undo()
+                context.processPendingChanges()
+                undoNotice = nil
+                rejectedPhotos = 0
+            }
+            .buttonStyle(GlassButtonStyle())
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 5)
     }
 
     private var selectionNames: String {
@@ -300,17 +334,46 @@ struct FusionAlbumPreview: View {
     }
 
     @ViewBuilder private var analysisStatus: some View {
+        let total = album.photos.count
         let remaining = album.photos.count { $0.analysisVersion < FaceAnalyzer.analysisVersion }
-        if analysisRun != nil {
-            ProgressView("Analisando as fotos escolhidas").font(.footnote).padding(.vertical, 4)
+        if analysisRun != nil, remaining > 0 {
+            ProgressView(value: Double(total - remaining), total: Double(total)) {
+                Text("\(total - remaining) de \(total) fotos analisadas")
+            }
+            .tint(BotanicalStyle.accent)
+            .font(.footnote)
+            .padding(.vertical, 4)
         } else if remaining > 0 {
-            Button("Retomar análise das fotos", systemImage: "arrow.clockwise") { analysisRetry += 1 }
-                .buttonStyle(GlassButtonStyle())
+            pendingAnalysis(remaining)
         }
         if rejectedPhotos > 0 {
             Text("\(rejectedPhotos) fotos sem pessoas ficaram de fora.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    private func pendingAnalysis(_ remaining: Int) -> some View {
+        VStack(spacing: 6) {
+            Text("\(remaining) fotos aguardando análise")
+            switch analysisReport.modelError {
+            case .missing:
+                Text("Esta build precisa do AdaFace para analisar rostos.")
+            case .invalid:
+                Text("Falha ao carregar o modelo AdaFace.")
+            case nil:
+                if analysisReport.failed > 0 {
+                    Text("Houve uma falha ao analisar algumas fotos.")
+                } else if analysisReport.waitingForImage > 0 {
+                    if PhotoLibrary.canRead { Text("Abra as fotos na Galeria e tente de novo.") }
+                    else { Text("Permita o acesso às fotos em Ajustes.") }
+                }
+                Button("Retomar análise das fotos", systemImage: "arrow.clockwise") { analysisRetry += 1 }
+                    .buttonStyle(GlassButtonStyle())
+            }
+        }
+        .font(.footnote)
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 4)
     }
 
     private var nameOfSelection: String? {
@@ -322,11 +385,12 @@ struct FusionAlbumPreview: View {
         let run = UUID()
         analysisRun = run
         defer { if analysisRun == run { analysisRun = nil } }
-        guard let rejected = try? await actions.analyzePickedPhotos(in: album),
+        guard let report = try? await actions.analyzePickedPhotos(in: album),
               !Task.isCancelled, analysisRun == run else { return }
-        if rejected > 0 {
-            rejectedPhotos = rejected
-            undoNotice = UUID()
+        analysisReport = report
+        if report.rejected > 0 {
+            rejectedPhotos = report.rejected
+            undoNotice = UndoNotice()
         }
     }
 
@@ -342,7 +406,7 @@ struct FusionAlbumPreview: View {
             if panel != nil { pendingGrowth = id }
             else { growing = id }
         }
-        undoNotice = UUID()
+        undoNotice = UndoNotice()
     }
 
     private func playPendingGrowth() {
@@ -350,7 +414,6 @@ struct FusionAlbumPreview: View {
         pendingGrowth = nil
         if FusionAlbumActions.graph(for: album).nodeIDs.contains(id) {
             growing = id
-            undoNotice = UUID()
         }
     }
 }
@@ -419,5 +482,3 @@ private struct AlbumPersonSearch: View {
         .presentationDetents([.medium, .large])
     }
 }
-
-#endif

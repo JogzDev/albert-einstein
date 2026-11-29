@@ -1,4 +1,3 @@
-#if DEBUG
 import SceneKit
 import UIKit
 import simd
@@ -827,5 +826,3 @@ enum TreeBuilder {
         root.addChildNode(ringNode)
     }
 }
-
-#endif

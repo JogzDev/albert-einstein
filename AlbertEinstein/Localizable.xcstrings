@@ -31,6 +31,9 @@
         }
       }
     },
+    "%lld de %lld fotos analisadas" : {
+      "extractionState" : "manual"
+    },
     "%lld de %lld" : {
       "localizations" : {
         "pt-BR" : {
@@ -182,6 +185,29 @@
         }
       }
     },
+    "%lld fotos ficaram onde estavam." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto ficou onde estava."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos ficaram onde estavam."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld fotos já estão em outras árvores. Cada foto mora em uma árvore só." : {
 
     },
@@ -201,6 +227,29 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld fotos sem pessoas ficaram de fora."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fotos vieram de %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld foto veio de %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fotos vieram de %@"
                 }
               }
             }
@@ -278,10 +327,10 @@
     "Abre a polaroid" : {
       "extractionState" : "manual"
     },
-    "Abrir foto" : {
+    "Abra as fotos na Galeria e tente de novo." : {
       "extractionState" : "manual"
     },
-    "Abrir uma árvore" : {
+    "Abrir foto" : {
       "extractionState" : "manual"
     },
     "Adicionar pessoa ao foco" : {
@@ -297,9 +346,6 @@
       "extractionState" : "manual"
     },
     "Analisando as fotos da sua Galeria" : {
-      "extractionState" : "manual"
-    },
-    "Analisando as fotos escolhidas" : {
       "extractionState" : "manual"
     },
     "Analisando fotos" : {
@@ -377,12 +423,6 @@
     "Busque por %@ no seletor de fotos." : {
       "extractionState" : "manual"
     },
-    "À mão" : {
-      "extractionState" : "manual"
-    },
-    "Área de escrita à mão" : {
-      "extractionState" : "manual"
-    },
     "Cancelar" : {
       "localizations" : {
         "pt-BR" : {
@@ -403,12 +443,6 @@
       "extractionState" : "manual"
     },
     "Deslize do canto superior direito para abrir a Central de Controle." : {
-      "extractionState" : "manual"
-    },
-    "Desfazer traço" : {
-      "extractionState" : "manual"
-    },
-    "Digitar" : {
       "extractionState" : "manual"
     },
     "Em comum" : {
@@ -547,9 +581,6 @@
     "Esconder rostos" : {
 
     },
-    "Escreva com o dedo" : {
-      "extractionState" : "manual"
-    },
     "Escreva na polaroid" : {
       "extractionState" : "manual"
     },
@@ -557,9 +588,6 @@
       "extractionState" : "manual"
     },
     "Escrever na polaroid" : {
-      "extractionState" : "manual"
-    },
-    "Escrita à mão" : {
       "extractionState" : "manual"
     },
     "Espécie" : {
@@ -671,7 +699,7 @@
     "Lote concluído" : {
       "extractionState" : "manual"
     },
-    "Minha floresta" : {
+    "Minhas árvores" : {
       "extractionState" : "manual"
     },
     "Mostrar rostos" : {
@@ -938,7 +966,16 @@
     "Renomear pessoa" : {
       "extractionState" : "manual"
     },
+    "Esta build precisa do AdaFace para analisar rostos." : {
+      "extractionState" : "manual"
+    },
     "Este nome já está em uso." : {
+      "extractionState" : "manual"
+    },
+    "Falha ao carregar o modelo AdaFace." : {
+      "extractionState" : "manual"
+    },
+    "Houve uma falha ao analisar algumas fotos." : {
       "extractionState" : "manual"
     },
     "Recolher conexões" : {

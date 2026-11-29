@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2700" version="1.7">
    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+      <PreActions>
+         <ExecutionAction ActionType="Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent title="Validar AdaFace IR18" scriptText="/bin/sh &quot;$SRCROOT/tools/validate-adaface.sh&quot; --warn&#10;">
+               <EnvironmentBuildable>
+                  <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BCF71F4930A5341F00676E74" BuildableName="AlbertEinstein.app" BlueprintName="AlbertEinstein" ReferencedContainer="container:AlbertEinstein.xcodeproj"/>
+               </EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PreActions>
       <BuildActionEntries>
          <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
             <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="BCF71F4930A5341F00676E74" BuildableName="AlbertEinstein.app" BlueprintName="AlbertEinstein" ReferencedContainer="container:AlbertEinstein.xcodeproj"/>

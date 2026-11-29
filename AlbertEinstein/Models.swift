@@ -51,7 +51,7 @@ final class Photo {
     // New stores and lightweight migrations start pending, including previously analyzed photos.
     var analysisVersion: Int = 0
     var analysisDate: Date?
-    /// Typed text and normalized ink strokes written on the print, independent of the original image.
+    /// The annotation on the print, independent of the original image.
     var polaroidNote: Data?
 
     @Relationship(deleteRule: .cascade, inverse: \Face.photo)

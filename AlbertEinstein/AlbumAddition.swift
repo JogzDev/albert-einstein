@@ -1,4 +1,3 @@
-#if DEBUG
 import PhotosUI
 import SwiftData
 import SwiftUI
@@ -7,7 +6,7 @@ struct AlbumAddition: View {
     let album: Album
     let searchName: String?
     let startsWithPeople: Bool
-    let didChange: (Person?) -> Void
+    let didChange: (Person?, FusionAlbumActions.ImportResult?) -> Void
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -30,7 +29,8 @@ struct AlbumAddition: View {
     private static let reviewPageSize = 8
     private var actions: FusionAlbumActions { .init(context: context, people: people) }
 
-    init(album: Album, searchName: String? = nil, startsWithPeople: Bool = false, didChange: @escaping (Person?) -> Void) {
+    init(album: Album, searchName: String? = nil, startsWithPeople: Bool = false,
+         didChange: @escaping (Person?, FusionAlbumActions.ImportResult?) -> Void) {
         self.album = album
         self.searchName = searchName
         self.startsWithPeople = startsWithPeople
@@ -82,8 +82,9 @@ struct AlbumAddition: View {
                 PersonPhotoPicker(person: person, album: album) { photos in
                     do {
                         let available = try PhotoLibrary.albumCandidates(photos.map(\.localIdentifier), in: context)
-                        guard actions.addPhotos(available, to: album) > 0 else { return false }
-                        changed(person)
+                        let imported = actions.addPhotos(available, to: album)
+                        guard imported.added > 0 else { return false }
+                        changed(person, imported: imported)
                         dismiss()
                         return true
                     } catch {
@@ -130,7 +131,7 @@ struct AlbumAddition: View {
             if !picked.isEmpty { Task { await bringPicked() } }
         }
         .interactiveDismissDisabled(importing)
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         .task {
             if UserDefaults.standard.bool(forKey: "demoAlbumNaming"),
                UserDefaults.standard.bool(forKey: "demoGalleryDiscoveries") {
@@ -387,12 +388,12 @@ struct AlbumAddition: View {
         }
     }
 
-    private func changed(_ person: Person?) {
+    private func changed(_ person: Person?, imported: FusionAlbumActions.ImportResult? = nil) {
         canUndo = true
         lastConfirmed = person
         revision += 1
         if showingGallerySearch { hunt.refresh(in: context) }
-        didChange(person)
+        didChange(person, imported)
     }
 
     private func bringPicked() async {
@@ -406,9 +407,12 @@ struct AlbumAddition: View {
         }
         do {
             let photos = try actions.pickedPhotos(picked.compactMap(\.itemIdentifier))
-            if actions.addPhotos(photos, to: album) > 0 {
-                changed(nil)
+            let imported = actions.addPhotos(photos, to: album)
+            if imported.added > 0 {
+                changed(nil, imported: imported)
                 dismiss()
+            } else if imported.overflow > 0 {
+                notice = "A rede chegou ao limite de \(Album.photoLimit) fotos."
             } else {
                 notice = "Nenhuma foto nova entrou na rede."
             }
@@ -468,4 +472,3 @@ private struct PersonPhotoPicker: View {
         }
     }
 }
-#endif

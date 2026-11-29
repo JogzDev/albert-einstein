@@ -1,4 +1,3 @@
-#if DEBUG
 import MetalKit
 import RedeKit
 import SwiftUI
@@ -78,4 +77,3 @@ private final class AlbumMTKView: MTKView {
         isPaused = !hasCurves || window == nil || bounds.isEmpty
     }
 }
-#endif

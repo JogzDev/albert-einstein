@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Instant-photo paper with a wider caption strip. The larger print can tilt from the strip.
 struct AlbumPolaroidFrame<Content: View>: View {
-    let caption: String?
+    let date: Date?
     var interactive = false
     var photoSize: CGSize?
     var noteData: Data?
@@ -14,7 +14,7 @@ struct AlbumPolaroidFrame<Content: View>: View {
         let border: CGFloat = interactive ? 9 : 5
         let shape = RoundedRectangle(cornerRadius: interactive ? 8 : 5)
         let note = PolaroidNote(data: noteData)
-        let footer = margin(note).frame(height: interactive ? 78 : 32, alignment: .bottom)
+        let footer = margin(note.text).frame(minHeight: interactive ? 78 : 32, alignment: .bottom)
         VStack(alignment: .leading, spacing: 0) {
             content()
                 .frame(width: photoSize?.width, height: photoSize?.height)
@@ -46,34 +46,32 @@ struct AlbumPolaroidFrame<Content: View>: View {
         .shadow(color: .black.opacity(0.48), radius: interactive ? 20 : 7, y: interactive ? 12 : 4)
     }
 
-    private func margin(_ note: PolaroidNote) -> some View {
+    private func margin(_ note: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            if !note.text.isEmpty {
-                Text(verbatim: note.text)
+            if !note.isEmpty {
+                Text(verbatim: note)
                     .lineLimit(interactive ? 2 : 1)
                     .accessibilityIdentifier("polaroidSavedText")
             }
-            if !note.strokes.isEmpty {
-                PolaroidInk(strokes: note.strokes)
-                    .stroke(BotanicalStyle.polaroidCaption,
-                            style: .init(lineWidth: interactive ? 1.8 : 1.1, lineCap: .round, lineJoin: .round))
-                    .frame(height: interactive ? (note.text.isEmpty ? 56 : 30) : 12)
-                    .accessibilityLabel("Escrita à mão")
-            }
-            if note.isEmpty, let caption {
-                Text(caption).lineLimit(1).minimumScaleFactor(0.8)
-            }
+            Text(caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityHidden(true)
         }
         .font((interactive ? Font.footnote : .caption2).weight(.medium))
         .foregroundStyle(BotanicalStyle.polaroidCaption)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 3)
         .padding(.bottom, interactive ? 11 : 4)
-        .accessibilityHidden(note.isEmpty)
+    }
+
+    private var caption: String {
+        guard let date else { return String(localized: "Sem data") }
+        if interactive { return PhotoCaption.day(date) }
+        return date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "pt_BR")))
     }
 }
 
-#if DEBUG
 struct PolaroidGrassBackdrop: View {
     private static let grass = ForestCoordinator.grassTexture()
 
@@ -107,9 +105,7 @@ struct AlbumPolaroidGrid: View {
                 Button {
                     open(photo)
                 } label: {
-                    AlbumPolaroidFrame(caption: photo.date?.formatted(
-                        .dateTime.day().month(.abbreviated).locale(Locale(identifier: "pt_BR"))
-                    ), noteData: photo.polaroidNote) {
+                    AlbumPolaroidFrame(date: photo.date, noteData: photo.polaroidNote) {
                         AssetThumbnail(localIdentifier: photo.localIdentifier, specimen: true)
                     }
                 }
@@ -130,4 +126,3 @@ struct AlbumPolaroidGrid: View {
         return Array(repeating: GridItem(.flexible(minimum: 44, maximum: 148), spacing: 10), count: count)
     }
 }
-#endif

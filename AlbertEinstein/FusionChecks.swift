@@ -8,6 +8,12 @@ enum FusionChecks {
         let arguments = UserDefaults.standard
         if arguments.bool(forKey: "fusionCheckMigration") { try checkMigration(in: context) }
         guard arguments.bool(forKey: "demoAlbumNaming") else { return nil }
+        if arguments.bool(forKey: "fusionCheckAlbumImport") {
+            try checkAlbumImport()
+            return nil
+        }
+        if arguments.bool(forKey: "fusionCheckPhotoAnalysis") { return try await checkPhotoAnalysis(in: context) }
+        if arguments.bool(forKey: "fusionCheckPhotoTransfer") { return try checkPhotoTransfer(in: context) }
         if arguments.bool(forKey: "fusionCheckAlbumSize") { return checkAlbumSize(in: context) }
         if arguments.bool(forKey: "demoAlbumCrowd") { return makeCrowdScenario(in: context) }
         let (album, people) = makeNamingScenario(in: context)
@@ -20,6 +26,73 @@ enum FusionChecks {
         return album
     }
 
+    private static func checkAlbumImport() throws {
+        let limit = Album.photoLimit
+        let references = (0..<limit).map { index in
+            PhotoLibrary.GalleryReference(id: "synthetic-import-\(index)",
+                                          date: Date(timeIntervalSinceReferenceDate: Double(index)),
+                                          latitude: nil, longitude: nil)
+        }
+        let ids = references.map(\.id)
+        var newReferences: [Bool: [Duration]] = [:]
+        var existingReferences: [Bool: [Duration]] = [:]
+        for run in 0...9 {
+            for batched in (run.isMultiple(of: 2) ? [false, true] : [true, false]) {
+                let container = try ModelContainer(for: Tree.self, Person.self, configurations: .init(isStoredInMemoryOnly: true))
+                let context = container.mainContext
+                context.autosaveEnabled = false
+                context.undoManager = UndoManager()
+                func stage() throws -> [Photo] {
+                    if batched { return try PhotoLibrary.stageAlbumReferences(references, in: context) }
+                    return try references.compactMap { try PhotoLibrary.indexReference($0.id, asset: $0, in: context) }
+                }
+                var start = ContinuousClock.now
+                let first = try stage()
+                let firstDuration = start.duration(to: .now)
+                start = .now
+                let second = try stage()
+                let secondDuration = start.duration(to: .now)
+                precondition(first.map(\.localIdentifier) == ids && second.map(\.localIdentifier) == ids)
+                precondition(zip(first, second).allSatisfy { $0 === $1 })
+                let stored = try context.fetchCount(FetchDescriptor<Photo>())
+                precondition(stored == limit && context.undoManager?.canUndo == false)
+                if run > 0 {
+                    newReferences[batched, default: []].append(firstDuration)
+                    existingReferences[batched, default: []].append(secondDuration)
+                }
+            }
+        }
+        func medianMilliseconds(_ samples: [Duration]) -> Double {
+            let median = samples.sorted()[samples.count / 2].components
+            return Double(median.seconds) * 1_000 + Double(median.attoseconds) / 1e15
+        }
+        NSLog("FUSION_ALBUM_IMPORT passed count=%d new_before_ms=%.2f new_after_ms=%.2f existing_before_ms=%.2f existing_after_ms=%.2f",
+              limit, medianMilliseconds(newReferences[false, default: []]), medianMilliseconds(newReferences[true, default: []]),
+              medianMilliseconds(existingReferences[false, default: []]), medianMilliseconds(existingReferences[true, default: []]))
+    }
+
+    private static func checkPhotoAnalysis(in context: ModelContext) async throws -> Album {
+        let tree = Tree(name: "Casa")
+        context.insert(tree)
+        let photos = (1...2).map { index in
+            let photo = Photo(localIdentifier: "synthetic-pending-\(index)", date: nil,
+                              latitude: nil, longitude: nil, tree: nil)
+            context.insert(photo)
+            return photo
+        }
+        let actions = FusionAlbumActions(context: context, people: [])
+        let album = actions.createAlbum("Análise pendente", in: tree, photos: photos)!.album
+        let result = try await actions.analyzePickedPhotos(in: album)
+        let hasModel = Bundle.main.url(forResource: "AdaFace_IR18", withExtension: "mlmodelc") != nil
+        precondition(result.modelError == (hasModel ? nil : .missing))
+        precondition(result.waitingForImage == (hasModel ? photos.count : 0))
+        precondition(result.completed == 0 && result.failed == 0 && result.rejected == 0)
+        precondition(album.photos.count == photos.count && photos.allSatisfy { $0.analysisVersion == 0 })
+        NSLog("FUSION_PHOTO_ANALYSIS passed model=%@ waiting=%d pending=%d",
+              result.modelError?.rawValue ?? "ready", result.waitingForImage, album.photos.count)
+        return album
+    }
+
     private static func checkAlbumSize(in context: ModelContext) -> Album {
         let initialCount = 48
         let additionalCount = 44
@@ -28,26 +101,30 @@ enum FusionChecks {
         let tree = Tree(name: "Lote de teste")
         tree.didPrepareAlbums = true
         context.insert(tree)
-        let photos = (0..<(initialCount + additionalCount)).map { index in
-            let photo = Photo(localIdentifier: "synthetic-batch-\(index)", date: .now.addingTimeInterval(Double(index)),
-                              latitude: nil, longitude: nil, tree: nil)
-            photo.analysisVersion = FaceAnalyzer.analysisVersion
-            context.insert(photo)
-            return photo
+        func makeBatch(_ label: String) -> [Photo] {
+            (0..<(initialCount + additionalCount)).map { index in
+                let photo = Photo(localIdentifier: "synthetic-\(label)-\(index)",
+                                  date: .now.addingTimeInterval(Double(index)), latitude: nil, longitude: nil, tree: nil)
+                photo.analysisVersion = FaceAnalyzer.analysisVersion
+                context.insert(photo)
+                return photo
+            }
         }
+        let photos = makeBatch("batch")
+        let legacyPhotos = makeBatch("legacy-batch")
         context.processPendingChanges()
         manager?.enableUndoRegistration()
         let actions = FusionAlbumActions(context: context, people: [])
         let firstBatch = Array(photos.prefix(initialCount))
-        guard let album = actions.createAlbum("Importação em lote", in: tree, photos: firstBatch + [photos[0]]) else {
+        guard let album = actions.createAlbum("Importação em lote", in: tree, photos: firstBatch + [photos[0]])?.album else {
             preconditionFailure("Creating the initial album failed")
         }
         precondition(album.photos.count == initialCount)
         manager?.removeAllActions()
 
         let secondBatch = Array(photos.dropFirst(initialCount))
-        let added = actions.addPhotos([photos[0]] + secondBatch + [photos[initialCount]], to: album)
-        let duplicateCount = actions.addPhotos(photos, to: album)
+        let added = actions.addPhotos([photos[0]] + secondBatch + [photos[initialCount]], to: album).added
+        let duplicateCount = actions.addPhotos(photos, to: album).added
         let limit = Album.photoLimit
         precondition(added == limit - initialCount && duplicateCount == 0 && album.photos.count == limit)
         precondition(Undo.manager.canUndo)
@@ -58,16 +135,95 @@ enum FusionChecks {
         context.processPendingChanges()
         precondition(album.orderedPhotos.map(\.localIdentifier) == photos.prefix(limit).reversed().map(\.localIdentifier))
 
-        let second = actions.createAlbum("Rede cheia", in: tree, photos: photos)
+        let second = actions.createAlbum("Rede cheia", in: tree, photos: legacyPhotos)?.album
         precondition(second?.photos.count == limit)
         if let second {
-            second.photos = Array(photos.dropLast())
-            let addedToExisting = actions.addPhotos([photos[photos.count - 1]], to: second)
-            precondition(addedToExisting == 0 && second.photos.count == photos.count - 1)
+            second.photos = Array(legacyPhotos.dropLast())
+            let overflow = actions.addPhotos([legacyPhotos[legacyPhotos.count - 1]], to: second)
+            precondition(overflow.added == 0 && overflow.overflow == 1 && second.photos.count == legacyPhotos.count - 1)
         }
+        precondition(album.photos.count == limit)
         NSLog("FUSION_ALBUM_SIZE passed initial=%d requested=%d added=%d total=%d existingOverflow=preserved undo=passed redo=passed",
               initialCount, additionalCount, added, album.photos.count)
         return album
+    }
+
+    private static func checkPhotoTransfer(in context: ModelContext) throws -> Album {
+        let undo = Undo.manager
+        let groupsByEvent = undo.groupsByEvent
+        undo.groupsByEvent = false
+        defer {
+            undo.removeAllActions()
+            undo.groupsByEvent = groupsByEvent
+        }
+
+        undo.disableUndoRegistration()
+        let home = Tree(name: "Casa")
+        let trips = Tree(name: "Viagens")
+        let person = Person(name: "Ana")
+        for tree in [home, trips] { context.insert(tree) }
+        context.insert(person)
+        let photos = (0...Album.photoLimit).map { index in
+            let photo = Photo(localIdentifier: "synthetic-transfer-\(index)", date: nil,
+                              latitude: nil, longitude: nil, tree: nil)
+            photo.analysisVersion = FaceAnalyzer.analysisVersion
+            context.insert(photo)
+            return photo
+        }
+        let moving = photos[0]
+        let overflow = photos[1]
+        let face = Face(box: CGRect(x: 0.2, y: 0.2, width: 0.3, height: 0.3), embedding: [1, 0], photo: moving)
+        context.insert(face)
+        face.person = person
+        context.processPendingChanges()
+        undo.enableUndoRegistration()
+
+        let actions = FusionAlbumActions(context: context, people: [person])
+        let origin = actions.createAlbum("Praia", in: home, photos: [moving])!.album
+        let secondOrigin = actions.createAlbum("Quintal", in: home, photos: [overflow])!.album
+        let destination = actions.createAlbum("Trilha", in: trips, photos: Array(photos.dropFirst(2)))!.album
+        undo.removeAllActions()
+
+        let result = actions.addPhotos([photos[2], moving, moving, overflow], to: destination)
+        precondition(result.added == 1 && result.overflow == 1)
+        precondition(result.sources.count == 1 && result.sources[0].name == "Praia" && result.sources[0].count == 1)
+        precondition(origin.photos.isEmpty && home.albums.contains(origin))
+        precondition(destination.photos.count == Album.photoLimit && moving.albums == [destination])
+        precondition(moving.tree === trips && overflow.albums == [secondOrigin] && overflow.tree === home)
+        precondition(face.photo === moving && face.person === person && destination.personOrder == [person.id.uuidString])
+        undo.undo()
+        context.processPendingChanges()
+        precondition(moving.albums == [origin] && moving.tree === home && origin.photos == [moving])
+        precondition(destination.photos.count == Album.photoLimit - 1 && destination.personOrder.isEmpty)
+        precondition(face.person === person && !undo.canUndo)
+        undo.redo()
+        context.processPendingChanges()
+        precondition(moving.albums == [destination] && moving.tree === trips && origin.photos.isEmpty)
+        precondition(face.person === person && destination.personOrder == [person.id.uuidString])
+
+        let created = actions.createAlbum("Passeio", in: home, photos: [moving, overflow])!
+        precondition(created.imported.sources.map(\.name) == ["Quintal", "Trilha"])
+        precondition(moving.albums == [created.album] && overflow.albums == [created.album] && secondOrigin.photos.isEmpty)
+        undo.undo()
+        context.processPendingChanges()
+        precondition(!home.albums.contains { $0.name == "Passeio" })
+        precondition(moving.albums == [destination] && moving.tree === trips && overflow.albums == [secondOrigin])
+
+        undo.removeAllActions()
+        undo.disableUndoRegistration()
+        let duplicate = Album(name: "Duplicada", tree: home, createdAt: .distantFuture)
+        context.insert(duplicate)
+        duplicate.photos = [moving]
+        moving.tree = home
+        context.processPendingChanges()
+        undo.enableUndoRegistration()
+        precondition(moving.albums.count == 2)
+        try Album.repairDuplicateMemberships(in: context)
+        precondition(moving.albums == [destination] && moving.tree === trips && duplicate.photos.isEmpty)
+        precondition(face.person === person && !undo.canUndo)
+        try Album.repairDuplicateMemberships(in: context)
+        NSLog("FUSION_PHOTO_TRANSFER passed overflow=1 sources=2 emptyOrigin=kept undo=passed redo=passed confirmedFace=kept duplicates=repaired")
+        return destination
     }
 
     private static func makeCrowdScenario(in context: ModelContext) -> Album? {
@@ -91,7 +247,7 @@ enum FusionChecks {
             }
             return photo
         }
-        return FusionAlbumActions(context: context, people: people).createAlbum("Colegas", in: tree, photos: photos)
+        return FusionAlbumActions(context: context, people: people).createAlbum("Colegas", in: tree, photos: photos)?.album
     }
 
     private static func checkMigration(in context: ModelContext) throws {
@@ -146,7 +302,7 @@ enum FusionChecks {
         addFace(to: photos[2], embedding: [0, 0, 1, 0])
         context.processPendingChanges()
         manager?.enableUndoRegistration()
-        let album = FusionAlbumActions(context: context, people: [bia, owner]).createAlbum("Aniversário", in: tree, photos: photos)!
+        let album = FusionAlbumActions(context: context, people: [bia, owner]).createAlbum("Aniversário", in: tree, photos: photos)!.album
         context.processPendingChanges()
         manager?.removeAllActions()
         return (album, [bia, owner])
@@ -347,8 +503,8 @@ enum FusionChecks {
         // Allow the event-based UndoManager to close the confirmation before the next tap.
         try await Task.sleep(for: .milliseconds(40))
         let actions = FusionAlbumActions(context: context, people: people)
-        precondition(actions.addPhotos([photo], to: album) == 1)
-        precondition(actions.addPhotos([photo], to: album) == 0)
+        precondition(actions.addPhotos([photo], to: album).added == 1)
+        precondition(actions.addPhotos([photo], to: album).added == 0)
         precondition(album.photos.count == originalCount + 1)
         try await Task.sleep(for: .milliseconds(40))
         manager.undo()

@@ -1,4 +1,3 @@
-#if DEBUG
 import SceneKit
 import SwiftData
 import SwiftUI
@@ -1039,5 +1038,3 @@ extension UIColor {
                        blue: b1 + (b2 - b1) * t, alpha: 1)
     }
 }
-
-#endif

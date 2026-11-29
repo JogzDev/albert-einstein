@@ -58,6 +58,39 @@ final class Album {
         Undo.checkpointAutomaticWork(in: context)
     }
 
+    #if DEBUG
+    /// Repair older development stores without replacing the photo or its confirmed faces.
+    static func repairDuplicateMemberships(in context: ModelContext) throws {
+        let albums = try context.fetch(FetchDescriptor<Album>(sortBy: [SortDescriptor(\.createdAt), SortDescriptor(\.name)]))
+        var earliest: [String: Album] = [:]
+        var removals: [(Album, [Photo])] = []
+        var treeCorrections: [Photo: Tree] = [:]
+        for album in albums {
+            let photos = album.photos
+            let retained = photos.filter { photo in
+                let id = photo.localIdentifier
+                if let oldest = earliest[id] {
+                    if let tree = oldest.tree, photo.tree != tree { treeCorrections[photo] = tree }
+                    return false
+                }
+                earliest[id] = album
+                return true
+            }
+            if photos.count != retained.count { removals.append((album, retained)) }
+        }
+        guard !removals.isEmpty else { return }
+
+        context.processPendingChanges()
+        let manager = context.undoManager
+        manager?.disableUndoRegistration()
+        for (album, retained) in removals { album.photos = retained }
+        for (photo, tree) in treeCorrections { photo.tree = tree }
+        context.processPendingChanges()
+        manager?.enableUndoRegistration()
+        Undo.checkpointAutomaticWork(in: context)
+    }
+    #endif
+
     static func isNewer(_ a: Photo, _ b: Photo) -> Bool {
         if a.date != b.date { return (a.date ?? .distantPast) > (b.date ?? .distantPast) }
         return a.localIdentifier < b.localIdentifier

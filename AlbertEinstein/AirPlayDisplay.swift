@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftData
 import SwiftUI
 
@@ -124,7 +123,7 @@ struct AirPlayPolaroid: View {
         let size = isFullSize
             ? PhotoFit.rect(imageSize: image?.size ?? CGSize(width: 1, height: 1), viewport: viewport).size
             : viewport
-        AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), interactive: isFullSize, photoSize: size,
+        AlbumPolaroidFrame(date: photo.date, interactive: isFullSize, photoSize: size,
                            noteData: photo.polaroidNote) {
             if let image {
                 Image(uiImage: image)
@@ -142,4 +141,3 @@ struct AirPlayPolaroid: View {
         }
     }
 }
-#endif

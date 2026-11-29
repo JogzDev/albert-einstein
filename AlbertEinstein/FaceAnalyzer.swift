@@ -3,6 +3,7 @@ import RedeKit
 import SwiftData
 import UIKit
 import Vision
+import os
 
 /// Finds the faces in one photo and turns each into a 512-number fingerprint. On device only (RN08).
 enum FaceAnalyzer {
@@ -18,10 +19,15 @@ enum FaceAnalyzer {
         var cropPNG: Data? = nil
     }
 
+    nonisolated enum ModelError: String, Error, Sendable {
+        case missing
+        case invalid
+    }
+
     // Plain MLModel: the Xcode-generated class inherits the module's MainActor default and would run on the main thread.
     // ponytail: one shared model used serially by FaceIndex; add a lock if analysis ever runs in parallel.
-    nonisolated(unsafe) private static let model = Bundle.main.url(forResource: "AdaFace_IR18", withExtension: "mlmodelc")
-        .flatMap { try? MLModel(contentsOf: $0) }
+    nonisolated private static let modelURL = Bundle.main.url(forResource: "AdaFace_IR18", withExtension: "mlmodelc")
+    nonisolated(unsafe) private static let model = modelURL.flatMap { try? MLModel(contentsOf: $0) }
 
     /// The template with a lower-left origin, to match Vision points and CGContext.
     nonisolated private static let template = FaceAlignment.template.map {
@@ -73,10 +79,12 @@ enum FaceAnalyzer {
     nonisolated private static func analyzePhoto(
         _ localIdentifier: String, keepCrops: Bool, minSide: CGFloat, read: PhotoLibrary.ImageRead = .standard
     ) async throws -> Analysis? {
+        guard modelURL != nil else { throw ModelError.missing }
         guard let model,
               let constraint = model.modelDescription.inputDescriptionsByName["face_image"]?.imageConstraint,
-              let image = await PhotoLibrary.uprightImage(for: localIdentifier, maxSide: 1600, read: read)
-        else { return nil }
+              model.modelDescription.outputDescriptionsByName["embedding"]?.type == .multiArray
+        else { throw ModelError.invalid }
+        guard let image = await PhotoLibrary.uprightImage(for: localIdentifier, maxSide: 1600, read: read) else { return nil }
         try Task.checkCancellation()
         let size = CGSize(width: image.width, height: image.height)
         var result = Analysis()
@@ -391,31 +399,42 @@ enum FaceIndex {
         return await cluster(samples, momentByPhotoID)
     }
 
-    #if DEBUG
+    enum AnalysisOutcome: Equatable {
+        case complete
+        case waitingForImage
+        case failed
+        case modelUnavailable(FaceAnalyzer.ModelError)
+    }
+
     private struct PhotoAnalysisKey: Hashable {
         let id: String
         let read: PhotoLibrary.ImageRead
     }
 
-    private static var photoAnalyses: [PhotoAnalysisKey: Task<[FaceAnalyzer.DetectedFace]?, Never>] = [:]
-    private static var lastPhotoAnalysis: Task<[FaceAnalyzer.DetectedFace]?, Never>?
+    private typealias PhotoAnalysis = Result<[FaceAnalyzer.DetectedFace]?, any Error>
+    private static var photoAnalyses: [PhotoAnalysisKey: Task<PhotoAnalysis, Never>] = [:]
+    private static var lastPhotoAnalysis: Task<PhotoAnalysis, Never>?
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AlbertEinstein", category: "FaceAnalysis")
 
-    static func analyzeIfNeeded(_ photo: Photo, in context: ModelContext, read: PhotoLibrary.ImageRead = .standard) async throws -> Bool {
+    static func analyzeIfNeeded(
+        _ photo: Photo, in context: ModelContext, read: PhotoLibrary.ImageRead = .standard
+    ) async throws -> AnalysisOutcome {
         try Task.checkCancellation()
         guard isPending(photo, in: context, allowingGallery: true) else {
-            return photo.analysisVersion >= FaceAnalyzer.analysisVersion
+            return photo.analysisVersion >= FaceAnalyzer.analysisVersion ? .complete : .waitingForImage
         }
         let key = PhotoAnalysisKey(id: photo.localIdentifier, read: read)
         let previous = photoAnalyses[key]
-        let job: Task<[FaceAnalyzer.DetectedFace]?, Never>
+        let job: Task<PhotoAnalysis, Never>
         if let previous {
             job = previous
         } else {
             let tail = lastPhotoAnalysis
             job = Task {
                 _ = await tail?.value
-                guard !Task.isCancelled, isPending(photo, in: context, allowingGallery: true) else { return nil }
-                return try? await FaceAnalyzer.analyze(key.id, read: read)
+                guard !Task.isCancelled, isPending(photo, in: context, allowingGallery: true) else { return .success(nil) }
+                do { return .success(try await FaceAnalyzer.analyze(key.id, read: read)) }
+                catch { return .failure(error) }
             }
             lastPhotoAnalysis = job
             photoAnalyses[key] = job
@@ -431,9 +450,20 @@ enum FaceIndex {
             if read == .local { job.cancel() }
         }
         try Task.checkCancellation()
-        guard let result else { return photo.analysisVersion >= FaceAnalyzer.analysisVersion }
-        apply(result, to: photo, in: context, allowingGallery: true)
-        return photo.analysisVersion >= FaceAnalyzer.analysisVersion
+        if photo.analysisVersion >= FaceAnalyzer.analysisVersion { return .complete }
+        switch result {
+        case .success(let faces?):
+            apply(faces, to: photo, in: context, allowingGallery: true)
+            return photo.analysisVersion >= FaceAnalyzer.analysisVersion ? .complete : .waitingForImage
+        case .success(nil), .failure(is CancellationError):
+            return .waitingForImage
+        case .failure(let modelError as FaceAnalyzer.ModelError):
+            return .modelUnavailable(modelError)
+        case .failure(let error):
+            let diagnostic = error as NSError
+            logger.error("FACE_ANALYSIS domain=\(diagnostic.domain, privacy: .public) code=\(diagnostic.code)")
+            return .failed
+        }
     }
 
     static func gallerySuggestions(faces: [Face], people: [Person]) async -> [FaceSuggestion] {
@@ -480,8 +510,6 @@ enum FaceIndex {
         // Each distinct photo counts here, even when the photos were taken in the same moment.
         return await cluster(samples, [:], minPhotos: 2)
     }
-    #endif
-
     @concurrent
     nonisolated private static func cluster(
         _ samples: [FaceSample], _ moments: [String: String], minPhotos: Int = FaceClustering.minPhotosForNewPerson

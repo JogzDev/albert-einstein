@@ -1,4 +1,3 @@
-#if DEBUG
 import MetalKit
 import RedeKit
 
@@ -219,4 +218,3 @@ final class FlowRenderer: NSObject, MTKViewDelegate {
         return newTargets
     }
 }
-#endif

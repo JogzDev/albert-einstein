@@ -96,7 +96,7 @@ struct PhotoViewer: View {
                     pageButton("Próxima foto", symbol: "chevron.right", offset: 1)
                 }
                 if polaroid, let photo = notePhotos.first(where: { $0.localIdentifier == currentID }) {
-                    Button("Escrever", systemImage: "signature") { writingOn = photo }
+                    Button("Escrever", systemImage: "square.and.pencil") { writingOn = photo }
                         .buttonStyle(GlassButtonStyle())
                         .accessibilityIdentifier("polaroidWrite")
                 }
@@ -114,12 +114,8 @@ struct PhotoViewer: View {
             .padding(.vertical, 12)
         }
         .background {
-            #if DEBUG
             if polaroid { PolaroidGrassBackdrop().ignoresSafeArea() }
             else { Color.black.ignoresSafeArea() }
-            #else
-            Color.black.ignoresSafeArea()
-            #endif
         }
         .foregroundStyle(BotanicalStyle.ink)
         .tint(BotanicalStyle.ink)
@@ -144,6 +140,7 @@ struct PhotoViewer: View {
 
     private func photoPage(_ id: String) -> some View {
         let image = images.photos[id] ?? thumbnails[id]
+        let note = polaroid ? notePhotos.first { $0.localIdentifier == id }?.polaroidNote : nil
         let page = ZStack {
             if image == nil {
                 PhotoPlaceholder().padding(.horizontal, polaroid ? 0 : 24)
@@ -163,8 +160,7 @@ struct PhotoViewer: View {
                                            height: max(44, geometry.size.height - 111))
                     let fit = PhotoFit.rect(imageSize: image?.size ?? CGSize(width: 1, height: 1),
                                             viewport: available).size
-                    let note = notePhotos.first { $0.localIdentifier == id }?.polaroidNote
-                    AlbumPolaroidFrame(caption: dates[id].map(PhotoCaption.day), interactive: true, photoSize: fit,
+                    AlbumPolaroidFrame(date: dates[id], interactive: true, photoSize: fit,
                                        noteData: note) {
                         page
                     }
@@ -176,9 +172,7 @@ struct PhotoViewer: View {
         }
         .tag(id)
         // Hidden faces keep the page one adjustable element (VoiceOver pages by swiping up/down).
-        .accessibilityElement(children: showingFaces || (polaroid && notePhotos.contains {
-            $0.localIdentifier == id && $0.polaroidNote != nil
-        }) ? .contain : .ignore)
+        .accessibilityElement(children: showingFaces || !PolaroidNote(data: note).text.isEmpty ? .contain : .ignore)
         .accessibilityLabel(PhotoCaption.label(dates[id]))
         .accessibilityValue("\((ids.firstIndex(of: id) ?? 0) + 1) de \(ids.count)")
         .accessibilityAdjustableAction { direction in

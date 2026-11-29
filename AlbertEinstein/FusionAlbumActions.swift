@@ -1,62 +1,101 @@
-#if DEBUG
 import Foundation
 import RedeKit
 import SwiftData
+import os
 
 struct FusionAlbumActions {
     let context: ModelContext
     let people: [Person]
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AlbertEinstein", category: "FaceAnalysis")
+
+    struct ImportResult {
+        struct Source {
+            let name: String
+            let count: Int
+        }
+
+        var added = 0
+        var overflow = 0
+        var sources: [Source] = []
+    }
+
+    struct AnalysisReport {
+        var completed = 0
+        var waitingForImage = 0
+        var failed = 0
+        var rejected = 0
+        var modelError: FaceAnalyzer.ModelError?
+    }
 
     /// Stage only the references returned by the system picker, so the polaroids can appear immediately.
     func pickedPhotos(_ ids: [String]) throws -> [Photo] {
+        let started = ContinuousClock.now
         let photos = try PhotoLibrary.albumCandidates(ids, in: context)
             .filter { !$0.faces.isEmpty || $0.analysisVersion < FaceAnalyzer.analysisVersion }
         Undo.checkpointAutomaticWork(in: context)
+        Self.logger.notice("ALBUM_IMPORT count=\(photos.count) elapsed=\(started.duration(to: .now).description, privacy: .public)")
         return photos
     }
 
-    func analyzePickedPhotos(in album: Album) async throws -> Int {
+    func analyzePickedPhotos(in album: Album) async throws -> AnalysisReport {
+        let started = ContinuousClock.now
         let pending = album.orderedPhotos.filter { $0.analysisVersion < FaceAnalyzer.analysisVersion }
+        var report = AnalysisReport()
         var rejected = Set<String>()
         defer {
             if !album.isDeleted, !rejected.isEmpty {
-                trackUndo("Retirar fotos sem pessoas") {
-                    album.photos.removeAll { rejected.contains($0.localIdentifier) && $0.faces.isEmpty }
+                let removed = album.photos.filter { rejected.contains($0.localIdentifier) && $0.faces.isEmpty }
+                if !removed.isEmpty {
+                    trackUndo("Retirar fotos sem pessoas") {
+                        for photo in removed where photo.tree == album.tree && photo.albums.count == 1 {
+                            photo.tree = nil
+                        }
+                        album.photos.removeAll { removed.contains($0) }
+                    }
                 }
             }
         }
-        for photo in pending {
+        photos: for photo in pending {
             try Task.checkCancellation()
             guard !album.isDeleted, !photo.isDeleted, photo.albums.contains(album) else { continue }
-            if try await FaceIndex.analyzeIfNeeded(photo, in: context, read: .timedNetwork), photo.faces.isEmpty {
-                rejected.insert(photo.localIdentifier)
+            switch try await FaceIndex.analyzeIfNeeded(photo, in: context, read: .timedNetwork) {
+            case .complete:
+                report.completed += 1
+                if photo.faces.isEmpty { rejected.insert(photo.localIdentifier) }
+            case .waitingForImage:
+                report.waitingForImage += 1
+            case .failed:
+                report.failed += 1
+            case .modelUnavailable(let error):
+                report.modelError = error
+                break photos
             }
         }
-        return rejected.count
+        report.rejected = rejected.count
+        Self.logger.notice("FACE_ALBUM_ANALYSIS total=\(pending.count) done=\(report.completed) waiting=\(report.waitingForImage) failed=\(report.failed) model=\(report.modelError?.rawValue ?? "ready", privacy: .public) elapsed=\(started.duration(to: .now).description, privacy: .public)")
+        return report
     }
 
-    func createAlbum(_ name: String, in tree: Tree, photos: [Photo]) -> Album? {
+    func createAlbum(_ name: String, in tree: Tree, photos: [Photo]) -> (album: Album, imported: ImportResult)? {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !photos.isEmpty, !tree.isDeleted else { return nil }
-        let added = Array(newPhotos(photos, excluding: []).prefix(Album.photoLimit))
-        guard !added.isEmpty else { return nil }
+        let candidates = newPhotos(photos, excluding: [])
+        guard !candidates.isEmpty else { return nil }
         let album = Album(name: title, tree: tree)
-        trackUndo("Criar rede") {
+        let imported = trackUndo("Criar rede") {
             context.insert(album)
-            attach(added, to: album)
+            return attach(candidates, to: album)
         }
-        return album
+        return (album, imported)
     }
 
     @discardableResult
-    func addPhotos(_ photos: [Photo], to album: Album) -> Int {
-        guard !album.isDeleted else { return 0 }
-        let remaining = album.remainingPhotoSlots
-        guard remaining > 0 else { return 0 }
-        let added = Array(newPhotos(photos, excluding: Set(album.photos.map(\.localIdentifier))).prefix(remaining))
-        guard !added.isEmpty else { return 0 }
-        trackUndo("Juntar fotos") { attach(added, to: album) }
-        return added.count
+    func addPhotos(_ photos: [Photo], to album: Album) -> ImportResult {
+        guard !album.isDeleted, let tree = album.tree, !tree.isDeleted else { return .init() }
+        let candidates = newPhotos(photos, excluding: Set(album.photos.map(\.localIdentifier)))
+        guard !candidates.isEmpty else { return .init() }
+        guard album.remainingPhotoSlots > 0 else { return .init(overflow: candidates.count) }
+        return trackUndo("Juntar fotos") { attach(candidates, to: album) }
     }
 
     private func newPhotos(_ photos: [Photo], excluding existingIDs: Set<String>) -> [Photo] {
@@ -64,13 +103,27 @@ struct FusionAlbumActions {
         return photos.filter { !$0.isDeleted && knownIDs.insert($0.localIdentifier).inserted }
     }
 
-    private func attach(_ photos: [Photo], to album: Album) {
-        album.photos.append(contentsOf: photos)
-        for photo in photos {
+    private func attach(_ candidates: [Photo], to album: Album) -> ImportResult {
+        let added = candidates.prefix(album.remainingPhotoSlots)
+        var movedFrom: [Album: Set<String>] = [:]
+        for photo in added {
+            for source in photo.albums where source != album && !source.isDeleted {
+                movedFrom[source, default: []].insert(photo.localIdentifier)
+            }
+        }
+        for (source, ids) in movedFrom {
+            source.photos.removeAll { ids.contains($0.localIdentifier) }
+        }
+        album.photos.append(contentsOf: added)
+        for photo in added {
+            if photo.tree != album.tree { photo.tree = album.tree }
             for person in photo.faces.compactMap(\.person).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
                 album.remember(person)
             }
         }
+        let sources = movedFrom.map { ImportResult.Source(name: $0.key.name, count: $0.value.count) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return ImportResult(added: added.count, overflow: candidates.count - added.count, sources: sources)
     }
 
     @discardableResult
@@ -100,13 +153,14 @@ struct FusionAlbumActions {
         }
     }
 
-    private func trackUndo(_ name: String.LocalizationValue, _ mutation: () -> Void) {
+    private func trackUndo<Result>(_ name: String.LocalizationValue, _ mutation: () -> Result) -> Result {
         let manager = context.undoManager
         manager?.beginUndoGrouping()
         defer { manager?.endUndoGrouping() }
-        mutation()
+        let result = mutation()
         context.processPendingChanges()
         manager?.setActionName(String(localized: name))
+        return result
     }
 
     static func asks(for album: Album, people: [Person], maxFaces: Int = 8) async -> [FaceAsk] {
@@ -136,4 +190,3 @@ struct FusionAlbumActions {
         return AlbumGraph(photos: source, ownerIDs: Set(owners.map(\.id.uuidString)))
     }
 }
-#endif

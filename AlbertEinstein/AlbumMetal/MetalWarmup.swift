@@ -1,4 +1,3 @@
-#if DEBUG
 import Metal
 
 /// The designers' particle, light and bloom pipelines. Prewarm once while the album is being chosen.
@@ -60,4 +59,3 @@ enum MetalWarmup {
         }
     }
 }
-#endif

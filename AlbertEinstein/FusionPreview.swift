@@ -1,16 +1,11 @@
-#if DEBUG
 import PhotosUI
 import SwiftData
 import SwiftUI
 
 /// The designers' forest and the local SwiftData albums share this preview.
 struct FusionPreview: View {
+    #if DEBUG
     private static let cleanStoreKey = "useFusionDevelopmentStore"
-
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: "fusionPreview")
-            || UserDefaults.standard.bool(forKey: cleanStoreKey)
-    }
 
     static var storeConfiguration: ModelConfiguration? {
         #if targetEnvironment(simulator)
@@ -25,6 +20,7 @@ struct FusionPreview: View {
         }
         return defaults.bool(forKey: cleanStoreKey) ? ModelConfiguration("FusionDevelopment") : nil
     }
+    #endif
 
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var phase
@@ -35,13 +31,16 @@ struct FusionPreview: View {
     @State private var creating = false
     @State private var selectedTree: Tree?
     @State private var openedAlbum: Album?
+    @State private var initialImport: FusionAlbumActions.ImportResult?
     @State private var forestInFocus = false
     @State private var albumObscured = false
     @State private var albumHub: AlbumNetworkHub?
     @State private var drop: ForestDrop?
     @State private var shaking: Task<Void, Never>?
     @State private var fallenPhoto: ForestPhotoReference?
+    #if DEBUG && targetEnvironment(simulator)
     @State private var demoAlbum: Album?
+    #endif
     @State private var couldNotPrepare = false
     @State private var airPlay = AirPlayPresentation()
 
@@ -52,13 +51,8 @@ struct FusionPreview: View {
                     .sceneAccessory {
                         ExternalNonInteractiveAccessory { AirPlayDisplay(presentation: airPlay) }
                     }
-            } else if standaloneDemo {
-                NavigationStack {
-                    if let demoAlbum { FusionAlbumPreview(album: demoAlbum) }
-                    else { Color.black.ignoresSafeArea() }
-                }
             } else {
-                forest
+                mainContent
             }
         }
         .preferredColorScheme(.dark)
@@ -66,7 +60,12 @@ struct FusionPreview: View {
         .task {
             do {
                 try Album.prepareLegacyTrees(in: context)
-                #if targetEnvironment(simulator)
+                #if DEBUG
+                if UserDefaults.standard.bool(forKey: Self.cleanStoreKey) {
+                    try Album.repairDuplicateMemberships(in: context)
+                }
+                #endif
+                #if DEBUG && targetEnvironment(simulator)
                 if demoAlbum == nil { demoAlbum = try await FusionChecks.runIfRequested(in: context) }
                 if let demoAlbum, !standaloneDemo {
                     selectedTree = demoAlbum.tree
@@ -79,6 +78,14 @@ struct FusionPreview: View {
                 couldNotPrepare = true
             }
         }
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
+            #if DEBUG && targetEnvironment(simulator)
+            let defaults = UserDefaults.standard
+            guard !defaults.bool(forKey: "demoAlbumNaming"), !defaults.bool(forKey: "fusionCheckMigration") else { return }
+            #endif
+            for await _ in PhotoLibrary.changes() { await GalleryReconciler.reconcile(in: context) }
+        }
         .onChange(of: phase, initial: true) {
             if phase == .active { GalleryHunt.shared.activate() }
             if phase == .background { GalleryHunt.shared.suspend() }
@@ -87,14 +94,27 @@ struct FusionPreview: View {
         .alert("Não foi possível preparar suas redes.", isPresented: $couldNotPrepare) { Button("OK") {} }
     }
 
-    private var standaloneDemo: Bool {
-        #if targetEnvironment(simulator)
-        let defaults = UserDefaults.standard
-        return defaults.bool(forKey: "demoAlbumNaming") && !defaults.bool(forKey: "demoFusionForest")
+    @ViewBuilder private var mainContent: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if standaloneDemo {
+            NavigationStack {
+                if let demoAlbum { FusionAlbumPreview(album: demoAlbum) }
+                else { Color.black.ignoresSafeArea() }
+            }
+        } else {
+            forest
+        }
         #else
-        return false
+        forest
         #endif
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var standaloneDemo: Bool {
+        let defaults = UserDefaults.standard
+        return defaults.bool(forKey: "demoAlbumNaming") && !defaults.bool(forKey: "demoFusionForest")
+    }
+    #endif
 
     private var forest: some View {
         GeometryReader { geometry in
@@ -116,7 +136,7 @@ struct FusionPreview: View {
                 .allowsHitTesting(openedAlbum == nil)
                 if let openedAlbum {
                     FusionAlbumPreview(
-                        album: openedAlbum, showsForest: true, closeAlbum: closeAlbum,
+                        album: openedAlbum, showsForest: true, closeAlbum: closeAlbum, initialImport: initialImport,
                         focusChanged: { forestInFocus = $0 }, presentationChanged: { albumObscured = $0 },
                         hubChanged: { albumHub = $0 }
                     )
@@ -140,9 +160,9 @@ struct FusionPreview: View {
         }
         .sheet(isPresented: $creating) {
             if let selectedTree {
-                NewFusionAlbum(tree: selectedTree) { album in
+                NewFusionAlbum(tree: selectedTree) { album, imported in
                     creating = false
-                    open(album)
+                    open(album, imported: imported)
                 }
             }
         }
@@ -166,7 +186,7 @@ struct FusionPreview: View {
                         .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
                     Text(selectedTree.name).font(.title(.title2)).lineLimit(1)
                 } else {
-                    Text("Minha floresta").font(.title(.largeTitle)).lineLimit(1)
+                    Text("Floresta").font(.title(.largeTitle)).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if #available(iOS 27.0, *) {
@@ -179,11 +199,13 @@ struct FusionPreview: View {
                 }
                 if !trees.isEmpty, selectedTree == nil {
                     Menu {
-                        ForEach(trees) { tree in
-                            Button(tree.name) { select(tree) }
+                        Section("Minhas árvores") {
+                            ForEach(trees) { tree in
+                                Button(tree.name) { select(tree) }
+                            }
                         }
                     } label: {
-                        Label("Abrir uma árvore", systemImage: "tree")
+                        Label("Minhas árvores", systemImage: "tree")
                             .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                     }
                     .glassEffect(.regular, in: .circle)
@@ -256,11 +278,12 @@ struct FusionPreview: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { selectedTree = tree }
     }
 
-    private func open(_ album: Album) {
+    private func open(_ album: Album, imported: FusionAlbumActions.ImportResult? = nil) {
         shaking?.cancel()
         drop = nil
         forestInFocus = false
         albumHub = nil
+        initialImport = imported
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = album }
     }
 
@@ -268,6 +291,7 @@ struct FusionPreview: View {
         forestInFocus = false
         albumObscured = false
         albumHub = nil
+        initialImport = nil
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = nil }
     }
 
@@ -298,7 +322,7 @@ struct FusionPreview: View {
             for (album, photo) in sample {
                 let id = photo.localIdentifier
                 let size = CGSize(width: 124, height: 124)
-                let frame = AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), photoSize: size,
+                let frame = AlbumPolaroidFrame(date: photo.date, photoSize: size,
                                                noteData: photo.polaroidNote) {
                     if let image = images[id] { Image(uiImage: image).resizable().scaledToFill().frame(width: size.width, height: size.height) }
                     else { PhotoPlaceholder() }
@@ -325,7 +349,7 @@ extension Notification.Name {
 
 private struct NewFusionAlbum: View {
     let tree: Tree
-    let created: (Album) -> Void
+    let created: (Album, FusionAlbumActions.ImportResult) -> Void
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query private var people: [Person]
@@ -374,14 +398,13 @@ private struct NewFusionAlbum: View {
         do {
             let actions = FusionAlbumActions(context: context, people: people)
             let photos = try actions.pickedPhotos(picked.compactMap(\.itemIdentifier))
-            guard let album = actions.createAlbum(name, in: tree, photos: photos) else {
+            guard let result = actions.createAlbum(name, in: tree, photos: photos) else {
                 notice = "Nenhuma foto pôde entrar na rede."
                 return
             }
-            created(album)
+            created(result.album, result.imported)
         } catch {
             notice = "Não foi possível trazer as fotos."
         }
     }
 }
-#endif

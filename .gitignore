@@ -5,4 +5,5 @@ xcuserdata/
 .swiftpm/
 DerivedData/
 
-AlbertEinstein/AdaFace_IR18.mlpackage/
+AdaFace_IR18.mlpackage/
+AdaFace_IR18.mlmodelc/

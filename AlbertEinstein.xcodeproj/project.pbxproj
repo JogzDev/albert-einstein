@@ -257,6 +257,8 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "GallerySearch-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Rede de Memórias";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para trazer fotos da sua Galeria para as árvores. Tudo fica no seu iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -290,6 +292,8 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "GallerySearch-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Rede de Memórias";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para trazer fotos da sua Galeria para as árvores. Tudo fica no seu iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
