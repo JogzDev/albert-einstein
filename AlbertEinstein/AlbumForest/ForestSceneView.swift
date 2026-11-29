@@ -566,8 +566,9 @@ final class ForestCoordinator: NSObject {
         SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         let isNight = entry != nil
         // com a rede, a clareira fica clara o bastante para ler o gramado entre os ramos
-        ambient.light?.intensity = isNight ? (network ? 255 : 27) : dayAmbient
-        sun.light?.intensity = isNight ? (network ? 290 : 0) : daySun
+        // na rede, o chão bem escuro dá contraste às linhas (a luz delas no chão não depende disto)
+        ambient.light?.intensity = isNight ? (network ? 160 : 27) : dayAmbient
+        sun.light?.intensity = isNight ? (network ? 180 : 0) : daySun
         treeLight.light?.intensity = isNight ? (network ? 320 : 1_360) : 0
         if let entry {
             treeLight.position = SCNVector3(entry.info.x + entry.radius * 0.35, entry.top + 3.5, entry.info.z)
@@ -575,7 +576,12 @@ final class ForestCoordinator: NSObject {
         }
         for node in scene.rootNode.childNodes where node.light == nil && node !== pivot {
             // na rede os bichos pousados continuam à vista
-            if node.name == "ground" || node.name == "grass" { continue }
+            if node.name == "ground" { continue }
+            if node.name == "grass" {
+                // vista de cima, a rede fica sobre o chão chapado; as lâminas 3D só pesavam
+                node.isHidden = network
+                continue
+            }
             if network && node === critters.root {
                 node.opacity = 1          // pode ter sido escondido antes de a rede ficar pronta
                 continue

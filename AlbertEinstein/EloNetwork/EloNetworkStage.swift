@@ -24,6 +24,10 @@ final class EloNetworkStage: NSObject {
     private(set) var network: MemoryScene?
     private var request = 0
     private var link: CADisplayLink?
+    /// Quadros por segundo: 30 com algo mudando, 20 com a rede parada.
+    private var frameRate = 30
+    private var lastView: (cam: SIMD2<Float>, zoom: Float)?
+    private var stillSince: CFTimeInterval = 0
 
     private var tree: SCNNode?
     private var treeRadius: Float = 4
@@ -99,6 +103,8 @@ final class EloNetworkStage: NSObject {
         syncOn = false
         link?.invalidate()
         link = nil
+        setFrameRate(30)
+        lastView = nil
         setNight(0)
         ground?.isHidden = true
         light?.isHidden = true
@@ -229,6 +235,14 @@ final class EloNetworkStage: NSObject {
         link = next
     }
 
+    private func setFrameRate(_ rate: Int) {
+        guard rate != frameRate else { return }
+        frameRate = rate
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: Float(rate), maximum: Float(rate),
+                                                         preferred: Float(rate))
+        view?.preferredFramesPerSecond = rate
+    }
+
     private func treeDistance(zoom: Float) -> Float {
         guard let view else { return distance }
         let fov = Float(cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
@@ -244,6 +258,18 @@ final class EloNetworkStage: NSObject {
         drawer.step(viewSize: SIMD2(Float(view.bounds.width), Float(view.bounds.height)),
                     pixelScale: Float(min(view.contentScaleFactor, 2)))
         applyTreeAlpha(network.treeAlpha)
+
+        // a camada de bolinhas e fotos só é avisada quando o desenho dela muda
+        network.updateCompact()
+        let stamp = network.drawStamp
+        if network.redraw.stamp != stamp { network.redraw.stamp = stamp }
+
+        // parada e sem gesto por meio segundo: menos quadros (as partículas são lentas)
+        let clock = CACurrentMediaTime()
+        let moved = lastView.map { $0.cam != network.cam || $0.zoom != network.zoom } ?? true
+        lastView = (network.cam, network.zoom)
+        if moved || !network.isResting { stillSince = clock }
+        setFrameRate(clock - stillSince > 0.5 ? 20 : 30)
         guard syncOn, network.zoom > 0.01 else { return }
         if !syncReady {
             anchor = network.anchorCore && network.hasCore && !network.nodes.isEmpty ? network.nodes[0].pos : network.cam

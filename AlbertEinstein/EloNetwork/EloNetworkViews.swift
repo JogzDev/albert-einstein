@@ -7,15 +7,10 @@ struct EloNodesLayer: View {
     let onPhoto: (String) -> Void
 
     var body: some View {
-        // 30 vezes por segundo bastam para acompanhar a rede, que não é observável
-        TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { context in
-            if let scene = focus.scene {
-                // lê a data para conferir a cada tique; redesenha só se o carimbo mudou
-                let _ = context.date
-                let _ = scene.updateCompact()
-                EloNodes(scene: scene, focus: focus, stamp: scene.drawStamp, onPhoto: onPhoto)
-                    .equatable()
-            }
+        // sem relógio: a cena avisa (`redraw`) quando posições, zoom ou toques mudam
+        if let scene = focus.scene {
+            EloNodes(scene: scene, focus: focus, stamp: scene.redraw.stamp, onPhoto: onPhoto)
+                .equatable()
         }
     }
 }
@@ -67,8 +62,9 @@ private struct EloNodes: View, Equatable {
                 let shaded = !chosen.isEmpty && n.person.map { !chosen.contains($0.id) } == true
                 Group {
                     if let p = n.person, scene.compact {
-                        PersonDot(person: p, selected: scene.selectedID == n.id
-                                  || (focus.phase == .choosing && chosen.contains(p.id)))
+                        // contorno claro em quem está na seleção ou no destaque, como na bolinha de perto
+                        PersonDot(person: p, selected: chosen.contains(p.id) || highlight?.contains(n.id) == true,
+                                  focused: scene.selectedID == n.id)
                             .onTapGesture { tap(n, p) }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(p.name)
@@ -293,13 +289,14 @@ struct FaceFill: View {
 private struct PersonDot: View {
     let person: FocusPerson
     let selected: Bool
+    var focused = false
 
     var body: some View {
-        let side: CGFloat = selected ? 13 : 9
+        let side: CGFloat = focused ? 15 : (selected ? 12 : 9)
         Circle()
             .fill(Color(hex: person.colorHex))
             .frame(width: side, height: side)
-            .overlay { if selected { Circle().strokeBorder(.white, lineWidth: 2) } }
+            .overlay { if selected || focused { Circle().strokeBorder(.white.opacity(0.95), lineWidth: 2) } }
             .frame(width: 44, height: 44)
             .contentShape(Circle())
     }

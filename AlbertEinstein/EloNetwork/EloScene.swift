@@ -118,6 +118,12 @@ nonisolated final class MemoryNode: Identifiable {
 
 /// Estado da rede: nós, layout orgânico e câmera. Tudo em pontos, y para baixo,
 /// no mesmo sistema usado pelos shaders e pela camada de fotos do SwiftUI.
+/// Avisa a camada de bolinhas e fotos quando o desenho dela muda, e só então.
+@Observable
+nonisolated final class EloRedraw {
+    var stamp = 0
+}
+
 nonisolated final class MemoryScene {
     static let maxNodes = 120
     private(set) var nodes: [MemoryNode] = []
@@ -352,6 +358,14 @@ nonisolated final class MemoryScene {
     /// Onde cada nó estava quando a rede começou a recolher (para voltar ao renascer e ao salvar).
     private var retractFrom: [SIMD2<Float>] = []
     var isRetracting: Bool { retractEnd != nil }
+
+    /// Nada se movendo nem aparecendo: dá para desenhar a cena menos vezes.
+    var isResting: Bool {
+        asleep && retractEnd == nil && treeAlpha == treeAlphaTarget
+            && nodes.allSatisfy { $0.hide == $0.hideTarget && $0.appear >= 1 }
+    }
+
+    let redraw = EloRedraw()
     private var retractStart: Float = 0
     /// Brilho da nuvem em volta das fotos/pessoas: 1 normalmente; ao recolher, apaga rápido.
     var auraLevel: Float {

@@ -177,7 +177,7 @@ kernel void elo_updateParticles(device Particle *particles [[buffer(0)]],
             p.speed = 16.0 + 20.0 * elo_rnd(s);   // pontos por segundo
             p.life = 4.4 + 5.2 * elo_rnd(s);
             // lateral.x = desvio normal ao longo do fio; lateral.y = desvio do vento
-            p.lateral = float2((elo_rnd(s) - 0.5) * 2.0 * (1.6 + 4.0 * E.pad), 0.0);
+            p.lateral = float2((elo_rnd(s) - 0.5) * 2.0 * (0.8 + 2.0 * E.pad), 0.0);
             p.pad2 = floor(elo_rnd(s) * 8.0);   // índice do fio (hifa)
             float2 b0 = elo_bezier(E.p0, E.p1, E.p2, E.p3, p.t);
             float2 t0 = normalize(elo_bezierTangent(E.p0, E.p1, E.p2, E.p3, p.t) + 1e-4);
@@ -256,8 +256,9 @@ kernel void elo_updateParticles(device Particle *particles [[buffer(0)]],
         // partículas (por isso aparecem como traçados nítidos). Ao passar por um nó, a
         // partícula pode trocar de fio: o fio diverge, como a ramificação.
         // em redes grandes (zoom baixo) alarga a faixa para os fios continuarem visíveis na tela
-        float zoomBand = clamp(0.75 / max(u.zoom, 0.01), 1.0, 2.2);
-        float band = (2.0 + 6.0 * E.pad) * mix(1.2, 0.7, p.t) * zoomBand;
+        float zoomBand = clamp(0.75 / max(u.zoom, 0.01), 1.0, 1.6);
+        // faixa estreita: os fios desenham a linha em vez de uma nuvem larga em volta dela
+        float band = (1.0 + 3.0 * E.pad) * mix(1.2, 0.7, p.t) * zoomBand;
         float agit = clamp(u.turbMag * (1.0 / 46.0), 1.0, 2.5);
         uint hs = elo_hash32(uint(p.pad2) * 2654435761u + 12345u);
         float h1 = float(hs & 255u) / 255.0;
