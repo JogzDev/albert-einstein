@@ -1,7 +1,7 @@
 #if DEBUG
 import SwiftUI
 
-/// Ajustes da floresta, como no Elo: aparência, tempo, tela, som e movimento.
+/// Ajustes da floresta, como no Elo: aparência, tempo, som e movimento.
 struct ForestSettingsSheet: View {
     var locationMessage: String?
 
@@ -14,7 +14,6 @@ struct ForestSettingsSheet: View {
     @AppStorage(AppSettings.effectsVolumeKey) private var effectsVolume = AppSettings.defaultEffectsVolume
     @AppStorage(AppSettings.motionReactiveKey) private var motionReactive = true
     @AppStorage("motionSensitivity") private var motion: Double = 1
-    @State private var brightness = ScreenBrightness.value
 
     var body: some View {
         NavigationStack {
@@ -56,17 +55,15 @@ struct ForestSettingsSheet: View {
                     Text("Com a localização ligada, a floresta acompanha o sol e, com os efeitos do clima, o tempo da sua região. Desligada, usa o Rio de Janeiro.")
                 }
 
-                Section("Tela") {
-                    slider($brightness, in: 0...1, label: "Brilho", low: "sun.min", high: "sun.max.fill")
-                }
-
                 Section("Som") { ForestSoundControls() }
 
                 Section {
                     Toggle("Reagir ao movimento", isOn: $motionReactive)
-                    slider($motion, in: AppSettings.sensitivityRange, label: "Mexer o celular",
-                           low: "iphone", high: "iphone.radiowaves.left.and.right")
+                    ForestSlider(title: "Mexer o celular", value: $motion, range: AppSettings.sensitivityRange,
+                                 step: 0.25, low: "iphone", high: "iphone.radiowaves.left.and.right",
+                                 format: { $0.formatted(.number.precision(.fractionLength(0...2))) + "×" })
                         .disabled(!motionReactive)
+                        .opacity(motionReactive ? 1 : 0.5)
                 } header: {
                     Text("Movimento")
                 }
@@ -93,19 +90,6 @@ struct ForestSettingsSheet: View {
         .presentationBackground(Elo.panel)
         .tint(Elo.leaf)
         .preferredColorScheme(.dark)
-        .onAppear { brightness = ScreenBrightness.value }
-        .onChange(of: brightness) { _, value in ScreenBrightness.value = value }
-    }
-
-    private func slider(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String,
-                        low: String, high: String) -> some View {
-        Slider(value: value, in: range) {
-            Text(label)
-        } minimumValueLabel: {
-            Image(systemName: low).accessibilityHidden(true)
-        } maximumValueLabel: {
-            Image(systemName: high).accessibilityHidden(true)
-        }
     }
 }
 #endif

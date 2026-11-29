@@ -46,6 +46,8 @@ struct FusionPreview: View {
     @State private var couldNotPrepare = false
     @State private var airPlay = AirPlayPresentation()
     @State private var focus = FocusController()
+    /// Tela de abertura enquanto a rede é ensaiada escondida (ver `rehearseNetwork`).
+    @State private var warming = true
     // floresta: hora, tempo e som
     @AppStorage(AppSettings.appearanceKey) private var appearance = "clock"
     @AppStorage(AppSettings.useLocalWeatherKey) private var useLocalWeather = false
@@ -114,7 +116,7 @@ struct FusionPreview: View {
                     else { Color.black.ignoresSafeArea() }
                 }
             } else {
-                forest
+                launchingForest
             }
         }
         .preferredColorScheme(.dark)
@@ -127,13 +129,14 @@ struct FusionPreview: View {
                 if let demoAlbum, !standaloneDemo {
                     selectedTree = demoAlbum.tree
                     let defaults = UserDefaults.standard
-                    if defaults.bool(forKey: "demoForestOpen") { open(demoAlbum) }
+                    if defaults.bool(forKey: "demoForestOpen") { warming = false; open(demoAlbum) }
                     if defaults.bool(forKey: "demoForestDrop") { shake() }
                 }
                 #endif
             } catch {
                 couldNotPrepare = true
             }
+            await rehearseNetwork()
         }
         .onChange(of: phase, initial: true) {
             if phase == .active { GalleryHunt.shared.activate() }
@@ -172,6 +175,26 @@ struct FusionPreview: View {
         #else
         return false
         #endif
+    }
+
+    /// A floresta com a tela de abertura por cima enquanto a rede é ensaiada.
+    private var launchingForest: some View {
+        forest
+            // no ensaio escondido a câmera pula direto, sem animação: nada se move quando a tela de abertura sai
+            .environment(\.forestInstant, warming)
+            .overlay { launchCover }
+    }
+
+    @ViewBuilder private var launchCover: some View {
+        if warming {
+            ZStack {
+                Color.black
+                ProgressView().tint(.white)
+            }
+            .ignoresSafeArea()
+            .transition(.opacity)
+            .accessibilityLabel("Carregando a floresta")
+        }
     }
 
     private var forest: some View {
@@ -474,6 +497,32 @@ struct FusionPreview: View {
         albumHub = nil
         focus.close()
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = album }
+    }
+
+    /// Na primeira rede aberta em cada uso do app o SceneKit descarta os shaders e desenha um ou dois
+    /// quadros em magenta. Da segunda vez em diante não acontece. Por isso, atrás da tela de abertura,
+    /// a primeira rede é aberta e fechada uma vez, escondida, e a abertura de verdade já sai limpa.
+    private func rehearseNetwork() async {
+        defer { withAnimation(.easeOut(duration: 0.35)) { warming = false } }
+        guard warming, openedAlbum == nil, !standaloneDemo, !couldNotPrepare,
+              let album = trees.lazy.flatMap(\.albums).first(where: { !$0.photos.isEmpty })
+                ?? trees.lazy.flatMap(\.albums).first else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        // a cena precisa já ter tamanho para montar a rede
+        try? await Task.sleep(for: .milliseconds(350))
+        withTransaction(still) { openedAlbum = album }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard openedAlbum === album else { return }
+        withTransaction(still) {
+            focus.close()
+            albumHub = nil
+            forestInFocus = false
+            albumObscured = false
+            openedAlbum = nil
+        }
+        // um ou dois quadros da floresta já de volta, antes de a tela de abertura sumir
+        try? await Task.sleep(for: .milliseconds(200))
     }
 
     private func closeAlbum() {

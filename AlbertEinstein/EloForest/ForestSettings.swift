@@ -29,17 +29,6 @@ nonisolated enum AppSettings {
     }
 }
 
-/// Brilho da tela do iPhone (o mesmo da Central de Controle).
-enum ScreenBrightness {
-    @MainActor private static var screen: UIScreen? {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen
-    }
-    @MainActor static var value: Double {
-        get { Double(screen?.brightness ?? 0.5) }
-        set { screen?.brightness = CGFloat(min(max(newValue, 0), 1)) }
-    }
-}
-
 extension Color {
     var hexValue: UInt32 {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

@@ -91,6 +91,7 @@ struct ForestSceneView: UIViewRepresentable {
     let onOpenPhoto: (ForestPhotoReference) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.forestInstant) private var instant
 
     func makeCoordinator() -> ForestCoordinator { ForestCoordinator() }
 
@@ -98,7 +99,8 @@ struct ForestSceneView: UIViewRepresentable {
 
     func updateUIView(_ view: SCNView, context: Context) {
         let coordinator = context.coordinator
-        coordinator.reduceMotion = reduceMotion
+        // instantâneo: câmera e luz pulam direto (ensaio escondido da rede na abertura do app)
+        coordinator.reduceMotion = reduceMotion || instant
         coordinator.onSelect = onSelect
         coordinator.onOpenPhoto = onOpenPhoto
         // a rede é desenhada quadro a quadro: com ela aberta a cena não pode parar
@@ -1100,6 +1102,11 @@ extension UIColor {
         return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t,
                        blue: b1 + (b2 - b1) * t, alpha: 1)
     }
+}
+
+extension EnvironmentValues {
+    /// Liga para a floresta trocar de câmera e de luz sem animar.
+    @Entry var forestInstant = false
 }
 
 #endif

@@ -351,16 +351,28 @@ nonisolated final class EloNetworkDrawer: NSObject, SCNSceneRendererDelegate, @u
             d.storageMode = .private
             return device.makeTexture(descriptor: d)
         }
-        let n = texture(width, height, EloFlowPipelines.screenFormat)
-        let t = texture(width / 3, height / 3, EloFlowPipelines.hdrFormat)
+        guard let n = texture(width, height, EloFlowPipelines.screenFormat),
+              let t = texture(width / 3, height / 3, EloFlowPipelines.hdrFormat) else { return }
+        // Textura nova vem com lixo da memória (aparecia como um clarão roxo ao abrir a rede):
+        // só fica visível para o chão depois de apagada de verdade.
+        wipe([n, t], device: device)
         lock.withLock { net = n; trail = t }
-        clear(device: device)
     }
 
     /// Apaga a luz da rede, para o último quadro não ficar preso no chão.
     func clear(device: MTLDevice) {
-        guard let textures, let commands = device.makeCommandQueue()?.makeCommandBuffer() else { return }
-        for texture in [textures.net, textures.trail] {
+        guard let textures else { return }
+        wipe([textures.net, textures.trail], device: device)
+    }
+
+    private var wipeQueue: MTLCommandQueue?
+
+    /// Pinta as texturas de transparente e espera a GPU terminar (são duas passadas vazias, instantâneas),
+    /// para o SceneKit nunca ler uma textura antes de ela estar limpa.
+    private func wipe(_ textures: [MTLTexture], device: MTLDevice) {
+        if wipeQueue == nil { wipeQueue = device.makeCommandQueue() }
+        guard let commands = wipeQueue?.makeCommandBuffer() else { return }
+        for texture in textures {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = texture
             pass.colorAttachments[0].loadAction = .clear
@@ -369,6 +381,7 @@ nonisolated final class EloNetworkDrawer: NSObject, SCNSceneRendererDelegate, @u
             commands.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
         }
         commands.commit()
+        commands.waitUntilCompleted()
     }
 
     func renderer(_ renderer: SCNSceneRenderer, willRenderScene scene: SCNScene, atTime time: TimeInterval) {

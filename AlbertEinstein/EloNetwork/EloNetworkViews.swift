@@ -328,14 +328,22 @@ private struct PhotoChip: View {
     var body: some View {
         let w = zoom.isFinite ? min(max(50 * CGFloat(zoom), 28), 124) : 30
         let glow = Color(hex: 0xBFFFC4)
-
-        Polaroid(width: w, toned: false) {
+        // A polaroid é montada sempre no tamanho máximo e só encolhida pela escala: no zoom a
+        // camada já pintada é reaproveitada, em vez de a CPU redesenhar degradês e foto a cada quadro.
+        let scale = w / Self.drawnWidth
+        let drawn = Polaroid(width: Self.drawnWidth, toned: false) {
             FramedPhoto(id: id, faces: faces, side: 360)
         }
-        .shadow(color: glow.opacity(highlighted ? 0.95 : 0.5), radius: highlighted ? 14 : 6)
+
+        drawn
+            .scaleEffect(scale)
+            .frame(width: w, height: drawn.height * scale)
+            .shadow(color: glow.opacity(highlighted ? 0.95 : 0.5), radius: highlighted ? 14 : 6)
         .rotationEffect(.degrees(Double((node * 37) % 13) - 6))
         .contentShape(Rectangle().inset(by: min(0, (w - 44) / 2)))
     }
+
+    private static let drawnWidth: CGFloat = 124
 }
 
 // MARK: - Escolher pessoas

@@ -42,6 +42,7 @@ nonisolated struct EloGPUParticle {
     var pad: UInt32 = 0
     var tone: Float = 0
     var pad2: Float = 0
+    var boost: Float = 0
 }
 
 nonisolated struct EloGPUEdge {
@@ -73,7 +74,7 @@ nonisolated struct EloGPUNode {
 nonisolated enum EloFlowLayoutCheck {
     static func verify() {
         assert(MemoryLayout<EloFlowUniforms>.stride == 128, "FlowUniforms")
-        assert(MemoryLayout<EloGPUParticle>.stride == 72, "GPUParticle")
+        assert(MemoryLayout<EloGPUParticle>.stride == 80, "GPUParticle")
         assert(MemoryLayout<EloGPUEdge>.stride == 72, "GPUEdge")
         assert(MemoryLayout<EloGPUNode>.stride == 32, "GPUNode")
     }

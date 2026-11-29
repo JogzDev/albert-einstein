@@ -41,6 +41,7 @@ struct Particle {
     uint   pad;           // 0 = ainda não nasceu
     float  tone;          // rider: distância normalizada ao núcleo (0 perto, 1 nas pontas) -> cor
     float  pad2;          // rider: índice do fio (hifa) em que corre
+    float  boost;         // rider: 0…1, rampa do aumento de velocidade nas linhas acesas
 };
 
 struct Edge {
@@ -67,6 +68,11 @@ struct NodeGPU {
 };
 
 constant uint kSegments = 40;
+
+/// Linha acesa pelo foco: o renderer codifica o tipo em tone0 (10 = linha das fotos de quem foi tocado).
+inline bool elo_isLit(Edge E) {
+    return floor((E.tone0 + 0.05) * 0.1) == 10.0;
+}
 
 // MARK: - Utilidades
 
@@ -179,6 +185,7 @@ kernel void elo_updateParticles(device Particle *particles [[buffer(0)]],
             // lateral.x = desvio normal ao longo do fio; lateral.y = desvio do vento
             p.lateral = float2((elo_rnd(s) - 0.5) * 2.0 * (0.8 + 2.0 * E.pad), 0.0);
             p.pad2 = floor(elo_rnd(s) * 8.0);   // índice do fio (hifa)
+            p.boost = elo_isLit(E) ? 1.0 : 0.0;
             float2 b0 = elo_bezier(E.p0, E.p1, E.p2, E.p3, p.t);
             float2 t0 = normalize(elo_bezierTangent(E.p0, E.p1, E.p2, E.p3, p.t) + 1e-4);
             p.pos = b0 + float2(-t0.y, t0.x) * p.lateral.x;
@@ -223,7 +230,11 @@ kernel void elo_updateParticles(device Particle *particles [[buffer(0)]],
     // ---- Movimento ----
     if (p.kind == 0u) {
         Edge E = edges[p.edge];
-        p.t += p.speed * dt / max(E.length, 20.0);
+        // nas linhas acesas (pessoa em foco e suas fotos) corre 30% mais rápido; a rampa
+        // linear de ~0,8 s passa por smoothstep, então acelera e desacelera suave
+        p.boost = clamp(p.boost + (elo_isLit(E) ? dt : -dt) * 1.25, 0.0, 1.0);
+        float ease = p.boost * p.boost * (3.0 - 2.0 * p.boost);
+        p.t += p.speed * (1.0 + 0.3 * ease) * dt / max(E.length, 20.0);
 
         if (p.t >= E.growth) {
             if (E.growth >= 0.999) {
