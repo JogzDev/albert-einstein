@@ -42,6 +42,7 @@ nonisolated struct FocusFace: Hashable, Sendable {
 nonisolated struct FocusPhoto: Hashable, Sendable {
     let id: String
     let people: [String]
+    let date: Date?
 }
 
 /// O que a rede desenha. Mudou: a rede se recolhe para a árvore e renasce.
@@ -148,7 +149,12 @@ final class FocusController {
 
     func toggle(_ personID: String) {
         guard phase == .choosing else { return }
-        if let i = selected.firstIndex(of: personID) { selected.remove(at: i) } else { selected.append(personID) }
+        if let index = selected.firstIndex(of: personID) {
+            selected.remove(at: index)
+        } else {
+            let companions = Set(data.photos.lazy.filter { $0.people.contains(personID) }.flatMap(\.people))
+            selected = selected.filter(companions.contains) + [personID]
+        }
         updateDimming()
     }
 
@@ -207,7 +213,7 @@ final class FocusController {
         guard !want.isEmpty else { return [] }
         return data.photos.filter { p in
             let chosen = p.people.filter(want.contains).count
-            return chosen >= 2 || (chosen == 1 && p.people.count == 1)
+            return chosen >= 2 || (chosen == 1 && (want.count == 1 || p.people.count == 1))
         }
     }
 

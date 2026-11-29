@@ -359,6 +359,12 @@ private struct NetworkPolaroid: View {
             .padding(.top, 3)
             .padding(.bottom, side * 0.14)
             .background(BotanicalStyle.polaroidPaper, in: .rect(cornerRadius: 4))
+            .overlay(alignment: .bottom) {
+                PolaroidFooter(width: side, date: photo.date)
+                    .foregroundStyle(BotanicalStyle.polaroidCaption)
+                    .frame(width: side * 0.73, height: side * 0.14)
+                    .allowsHitTesting(false)
+            }
             .frame(width: side, height: side)
             .contentShape(Rectangle())
             .task(id: photo.localIdentifier) {

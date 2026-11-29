@@ -559,10 +559,12 @@ struct FusionPreview: View {
             var cards: [ForestDrop.Card] = []
             for (album, photo) in sample {
                 let id = photo.localIdentifier
-                let faces = photo.faces.map(\.box)
+                let faces = photo.faces.filter { !$0.isDeleted }.map(\.box)
                 var print: UIImage?
                 if let image = images[id] { print = await PolaroidFilter.print(image, id: id, faces: faces) }
-                let frame = Polaroid(width: 140, toned: false) {
+                guard selectedTree == tree, openedAlbum == nil, !Task.isCancelled else { return }
+                let frame = Polaroid(width: 140, toned: false, date: photo.date,
+                                     text: PolaroidNote(data: photo.polaroidNote).text) {
                     if let print {
                         Image(uiImage: print).resizable().scaledToFill()
                     } else {

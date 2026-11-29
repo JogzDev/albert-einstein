@@ -241,7 +241,7 @@ struct FusionAlbumPreview: View {
         guard elo != nil else { return FocusData() }
         var names: [String: String] = [:]
         var counts: [String: Int] = [:]
-        let members: [(id: String, people: [String])] = photos.compactMap { photo in
+        let members: [FocusPhoto] = photos.compactMap { photo in
             var ids: [String] = []
             for person in photo.faces.filter({ !$0.isDeleted }).compactMap(\.person) {
                 let id = person.id.uuidString
@@ -250,7 +250,7 @@ struct FusionAlbumPreview: View {
                 names[id] = person.isOwner ? String(localized: "Eu") : person.name
                 counts[id, default: 0] += 1
             }
-            return ids.isEmpty ? nil : (photo.localIdentifier, ids.sorted())
+            return ids.isEmpty ? nil : FocusPhoto(id: photo.localIdentifier, people: ids.sorted(), date: photo.date)
         }
         let saved = album.personOrder.filter { names[$0] != nil }
         let order = (saved + names.keys.filter { !saved.contains($0) }.sorted()).prefix(FocusPeople.maxPeople)
@@ -262,7 +262,7 @@ struct FusionAlbumPreview: View {
             },
             photos: members.compactMap { member in
                 let ids = member.people.filter(kept.contains)
-                return ids.isEmpty ? nil : FocusPhoto(id: member.id, people: ids)
+                return ids.isEmpty ? nil : FocusPhoto(id: member.id, people: ids, date: member.date)
             })
     }
 

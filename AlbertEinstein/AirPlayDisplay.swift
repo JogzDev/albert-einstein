@@ -122,7 +122,7 @@ struct AirPlayPolaroid: View {
         let scale = min(displayScale, 3840 / max(1, viewport.width, viewport.height))
         let request = CGSize(width: viewport.width * scale, height: viewport.height * scale)
         Polaroid(width: isFullSize ? min(viewport.width, viewport.height / 1.215) : viewport.width,
-                 toned: false) {
+                 toned: false, date: photo.date, text: PolaroidNote(data: photo.polaroidNote).text) {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
@@ -134,7 +134,7 @@ struct AirPlayPolaroid: View {
             for await image in PhotoLibrary.images(for: photo.localIdentifier, size: request) {
                 guard !Task.isCancelled else { return }
                 let print = await PolaroidFilter.print(image, id: photo.localIdentifier,
-                                                       faces: photo.faces.map(\.box))
+                                                       faces: photo.faces.filter { !$0.isDeleted }.map(\.box))
                 guard !Task.isCancelled else { return }
                 self.image = print
             }

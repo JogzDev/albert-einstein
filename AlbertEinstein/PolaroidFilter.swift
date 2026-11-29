@@ -18,25 +18,43 @@ nonisolated enum PolaroidFilter {
         return cache
     }()
 
-    private static func key(_ image: UIImage, _ id: String, _ faces: [CGRect]) -> NSString {
-        let where_ = faces.map { "\(Int($0.midX * 100)),\(Int($0.midY * 100))" }.joined(separator: ";")
-        return "\(id)|\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))|\(where_)" as NSString
+    private static let queue = RenderQueue()
+
+    private static func key(_ image: UIImage, _ id: String, _ faces: [CGRect]) -> String {
+        let boxes = faces.map { "\($0.minX),\($0.minY),\($0.width),\($0.height)" }.joined(separator: ";")
+        let width = Int(image.size.width * image.scale)
+        let height = Int(image.size.height * image.scale)
+        return "\(id)|\(width)x\(height)|\(image.imageOrientation.rawValue)|\(boxes)"
     }
 
     /// Já pronta, se foi feita antes.
     static func cached(_ image: UIImage, id: String, faces: [CGRect]) -> UIImage? {
-        cache.object(forKey: key(image, id, faces))
+        cache.object(forKey: key(image, id, faces) as NSString)
     }
 
     /// Recorta em torno dos rostos e aplica o filtro, fora da thread principal.
     @concurrent static func print(_ image: UIImage, id: String, faces: [CGRect]) async -> UIImage {
-        let key = key(image, id, faces)
-        if let done = cache.object(forKey: key) { return done }
-        let square = FaceFraming.cropped(image, faces: faces)
-        let result = apply(to: square, seed: id) ?? square
-        let pixels = result.size.width * result.scale * result.size.height * result.scale
-        cache.setObject(result, forKey: key, cost: Int(pixels) * 4)
-        return result
+        await queue.print(image, id: id, faces: faces, key: key(image, id, faces))
+    }
+
+    private actor RenderQueue {
+        private var inFlight: [String: Task<UIImage, Never>] = [:]
+
+        func print(_ image: UIImage, id: String, faces: [CGRect], key: String) async -> UIImage {
+            if let done = cache.object(forKey: key as NSString) { return done }
+            if let task = inFlight[key] { return await task.value }
+
+            let task = Task.detached(priority: .userInitiated) {
+                let square = FaceFraming.cropped(image, faces: faces)
+                return apply(to: square, seed: id) ?? square
+            }
+            inFlight[key] = task
+            let result = await task.value
+            let pixels = result.size.width * result.scale * result.size.height * result.scale
+            cache.setObject(result, forKey: key as NSString, cost: Int(pixels) * 4)
+            inFlight[key] = nil
+            return result
+        }
     }
 
     static func apply(to image: UIImage, seed: String) -> UIImage? {

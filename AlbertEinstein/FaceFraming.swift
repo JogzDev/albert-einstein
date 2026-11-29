@@ -25,16 +25,20 @@ nonisolated enum FaceFraming {
                 // primeiro rostos inteiros, depois o quanto se vê deles, depois o mais centrado
                 return (seen.filter { $0 > 0.999 }.count, seen.reduce(0, +), -abs(x - clamped(middle)))
             }
-            start = options.map(clamped).max { score($0) < score($1) } ?? start
+            let candidates = options.map { option in
+                let position = clamped(option)
+                return (position: position, score: score(position))
+            }
+            start = candidates.max { $0.score < $1.score }?.position ?? start
         }
         return horizontal ? CGRect(x: start, y: 0, width: size.width, height: 1)
                           : CGRect(x: 0, y: start, width: 1, height: size.height)
     }
 
     static func cropped(_ image: UIImage, faces: [CGRect]) -> UIImage {
-        let crop = crop(imageSize: image.size, faces: faces)
         let side = min(image.size.width, image.size.height)
         guard side > 0, image.size.width != image.size.height else { return image }
+        let crop = crop(imageSize: image.size, faces: faces)
         let format = UIGraphicsImageRendererFormat()
         format.scale = image.scale
         format.opaque = true
@@ -51,6 +55,12 @@ struct FramedPhoto: View {
     var side: CGFloat = 600
     @State private var image: UIImage?
 
+    private struct Request: Equatable {
+        let id: String
+        let faces: [CGRect]
+        let side: CGFloat
+    }
+
     var body: some View {
         Color.clear
             .overlay {
@@ -62,11 +72,14 @@ struct FramedPhoto: View {
                 }
             }
             .clipped()
-            .task(id: "\(id)|\(faces.count)") {
+            .task(id: Request(id: id, faces: faces, side: side)) {
+                image = nil
                 guard !id.hasPrefix("synthetic-"),
                       let full = await PhotoLibrary.image(for: id, size: CGSize(width: side, height: side),
-                                                          contentMode: .aspectFit) else { return }
-                image = await PolaroidFilter.print(full, id: id, faces: faces)
+                                                          contentMode: .aspectFit), !Task.isCancelled else { return }
+                let result = await PolaroidFilter.print(full, id: id, faces: faces)
+                guard !Task.isCancelled else { return }
+                image = result
             }
     }
 }

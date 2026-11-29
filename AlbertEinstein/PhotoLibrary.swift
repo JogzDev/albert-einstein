@@ -180,6 +180,15 @@ enum PhotoLibrary {
         let latitude: Double?
         let longitude: Double?
 
+        #if targetEnvironment(simulator)
+        init(id: String, date: Date?, latitude: Double?, longitude: Double?) {
+            self.id = id
+            self.date = date
+            self.latitude = latitude
+            self.longitude = longitude
+        }
+        #endif
+
         init(_ asset: PHAsset) {
             id = asset.localIdentifier
             date = asset.creationDate
@@ -212,12 +221,18 @@ enum PhotoLibrary {
         guard let asset else { return nil }
         let photo = Photo(localIdentifier: id, date: asset.date, latitude: asset.latitude,
                           longitude: asset.longitude, tree: nil)
-        context.processPendingChanges()
-        context.undoManager?.disableUndoRegistration()
-        context.insert(photo)
-        context.processPendingChanges()
-        context.undoManager?.enableUndoRegistration()
+        stageReferences([photo], in: context)
         return photo
+    }
+
+    private static func stageReferences(_ photos: [Photo], in context: ModelContext) {
+        guard !photos.isEmpty else { return }
+        context.processPendingChanges()
+        let manager = context.undoManager
+        manager?.disableUndoRegistration()
+        for photo in photos { context.insert(photo) }
+        context.processPendingChanges()
+        manager?.enableUndoRegistration()
     }
 
     static func albumCandidates(_ ids: [String], in context: ModelContext) throws -> [Photo] {
@@ -228,11 +243,28 @@ enum PhotoLibrary {
             candidates[asset.localIdentifier] = GalleryReference(asset)
         }
         var seen = Set<String>()
-        return try ids.filter { seen.insert($0).inserted }.compactMap { id in
-            guard let asset = candidates[id] else { return nil }
-            return try indexReference(id, asset: asset, in: context)
-        }
+        let selected = ids.compactMap { id in seen.insert(id).inserted ? candidates[id] : nil }
+        return try stageAlbumReferences(selected, in: context)
     }
+
+    static func stageAlbumReferences(_ selected: [GalleryReference], in context: ModelContext) throws -> [Photo] {
+        guard !selected.isEmpty else { return [] }
+
+        let selectedIDs = selected.map(\.id)
+        let existing = try context.fetch(FetchDescriptor<Photo>(predicate: #Predicate { selectedIDs.contains($0.localIdentifier) }))
+        let byID = Dictionary(existing.map { ($0.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        var newReferences: [Photo] = []
+        let ordered = selected.map { asset in
+            if let photo = byID[asset.id] { return photo }
+            let photo = Photo(localIdentifier: asset.id, date: asset.date, latitude: asset.latitude,
+                              longitude: asset.longitude, tree: nil)
+            newReferences.append(photo)
+            return photo
+        }
+        stageReferences(newReferences, in: context)
+        return ordered
+    }
+
     #endif
 
     struct ImportResult {

@@ -8,6 +8,11 @@ enum FusionChecks {
         let arguments = UserDefaults.standard
         if arguments.bool(forKey: "fusionCheckMigration") { try checkMigration(in: context) }
         guard arguments.bool(forKey: "demoAlbumNaming") else { return nil }
+        if arguments.bool(forKey: "fusionCheckPolish") {
+            try checkAlbumImport()
+            await checkPolaroidCache()
+            return nil
+        }
         if arguments.bool(forKey: "fusionCheckAlbumSize") { return checkAlbumSize(in: context) }
         if arguments.bool(forKey: "demoAlbumCrowd") { return makeCrowdScenario(in: context) }
         let (album, people) = makeNamingScenario(in: context)
@@ -18,6 +23,71 @@ enum FusionChecks {
         }
         if arguments.bool(forKey: "fusionCheckAirPlay") { checkAirPlay(album, person: people[0], in: context) }
         return album
+    }
+
+    private static func checkAlbumImport() throws {
+        let limit = Album.photoLimit
+        let references = (0..<limit).map { index in
+            PhotoLibrary.GalleryReference(id: "synthetic-import-\(index)",
+                                          date: Date(timeIntervalSinceReferenceDate: Double(index)),
+                                          latitude: nil, longitude: nil)
+        }
+        let ids = references.map(\.id)
+        var newReferences: [Bool: [Duration]] = [:]
+        var existingReferences: [Bool: [Duration]] = [:]
+        for run in 0...9 {
+            for batched in (run.isMultiple(of: 2) ? [false, true] : [true, false]) {
+                let container = try ModelContainer(for: Tree.self, Person.self, configurations: .init(isStoredInMemoryOnly: true))
+                let context = container.mainContext
+                context.autosaveEnabled = false
+                context.undoManager = UndoManager()
+                func stage() throws -> [Photo] {
+                    if batched { return try PhotoLibrary.stageAlbumReferences(references, in: context) }
+                    return try references.compactMap { try PhotoLibrary.indexReference($0.id, asset: $0, in: context) }
+                }
+                var start = ContinuousClock.now
+                let first = try stage()
+                let firstDuration = start.duration(to: .now)
+                start = .now
+                let second = try stage()
+                let secondDuration = start.duration(to: .now)
+                precondition(first.map(\.localIdentifier) == ids && second.map(\.localIdentifier) == ids)
+                precondition(zip(first, second).allSatisfy { $0 === $1 })
+                let stored = try context.fetchCount(FetchDescriptor<Photo>())
+                precondition(stored == limit && context.undoManager?.canUndo == false)
+                if run > 0 {
+                    newReferences[batched, default: []].append(firstDuration)
+                    existingReferences[batched, default: []].append(secondDuration)
+                }
+            }
+        }
+        func medianMilliseconds(_ samples: [Duration]) -> Double {
+            let median = samples.sorted()[samples.count / 2].components
+            return Double(median.seconds) * 1_000 + Double(median.attoseconds) / 1e15
+        }
+        NSLog("FUSION_ALBUM_IMPORT passed count=%d new_before_ms=%.2f new_after_ms=%.2f existing_before_ms=%.2f existing_after_ms=%.2f",
+              limit, medianMilliseconds(newReferences[false, default: []]), medianMilliseconds(newReferences[true, default: []]),
+              medianMilliseconds(existingReferences[false, default: []]), medianMilliseconds(existingReferences[true, default: []]))
+    }
+
+    private static func checkPolaroidCache() async {
+        let size = CGSize(width: 420, height: 240)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 210, height: 240))
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 210, y: 0, width: 210, height: 240))
+        }
+        let id = "synthetic-polaroid-\(UUID())"
+        let faces = [CGRect(x: 0.05, y: 0.60, width: 0.10, height: 0.20)]
+        let changed = [faces[0].insetBy(dx: -0.03, dy: -0.03)]
+        async let view = PolaroidFilter.print(image, id: id, faces: faces)
+        async let share = PolaroidFilter.print(image, id: id, faces: faces)
+        let (first, second) = await (view, share)
+        precondition(first === second)
+        precondition(PolaroidFilter.cached(image, id: id, faces: changed) == nil)
+        precondition(first.size.width == first.size.height)
+        NSLog("ELO_POLAROID_CACHE passed coalesced=1 changedCrop=invalidated square=1")
     }
 
     private static func checkAlbumSize(in context: ModelContext) -> Album {

@@ -20,10 +20,11 @@ struct PhotoViewer: View {
     @State private var zoomed = false
     @State private var showingOriginal = false
     /// A cópia filtrada da foto atual, para compartilhar.
-    @State private var printed: UIImage?
+    @State private var printed: (input: PrintInput, image: UIImage)?
     @State private var showingFaces = false
     @State private var images = PhotoViewerImages()
-    @State private var renameNotice: UUID?
+    @State private var writingOn: Photo?
+    @State private var undoNotice: (id: UUID, action: String)?
 
     init(
         ids: [String], dates: [String: Date], initialID: String,
@@ -42,11 +43,16 @@ struct PhotoViewer: View {
     }
 
     var body: some View {
+        let byID = Dictionary(notePhotos.map { ($0.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        let currentPhoto = byID[currentID]
+        let currentImage = images.photos[currentID] ?? thumbnails[currentID]
+        let input = PrintInput(id: currentID, image: currentImage, faces: faceBoxes(currentPhoto))
+
         GeometryReader { geometry in
             let size = CGSize(width: geometry.size.width * displayScale, height: geometry.size.height * displayScale)
             TabView(selection: $currentID) {
                 ForEach(ids, id: \.self) { id in
-                    photoPage(id)
+                    photoPage(id, photo: byID[id])
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -75,8 +81,8 @@ struct PhotoViewer: View {
                 .accessibilityLabel(showingFaces ? Text("Esconder rostos") : Text("Mostrar rostos"))
                 .accessibilityAddTraits(showingFaces ? .isSelected : [])
                 Spacer()
-                if polaroid || original,
-                   let image = polaroid ? printed : (images.photos[currentID] ?? thumbnails[currentID]) {
+                let shareImage = polaroid ? printed.flatMap { $0.input == input ? $0.image : nil } : currentImage
+                if polaroid || original, let image = shareImage {
                     ShareLink(item: Image(uiImage: image), preview: SharePreview("Foto", image: Image(uiImage: image))) {
                         Image(systemName: "square.and.arrow.up").frame(width: 20, height: 44)
                     }
@@ -91,9 +97,10 @@ struct PhotoViewer: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     pageButton("Foto anterior", symbol: "chevron.left", offset: -1)
+                    let page = String(localized: "\((ids.firstIndex(of: currentID) ?? 0) + 1) de \(ids.count)")
+                    let originalDate = original ? dates[currentID].map(PhotoCaption.day) : nil
                     Text(polaroid || original
-                         ? [String(localized: "\((ids.firstIndex(of: currentID) ?? 0) + 1) de \(ids.count)"),
-                            dates[currentID].map(PhotoCaption.day)].compactMap { $0 }.joined(separator: " · ")
+                         ? [page, originalDate].compactMap { $0 }.joined(separator: " · ")
                          : PhotoCaption.label(dates[currentID]))
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.85))
@@ -102,12 +109,16 @@ struct PhotoViewer: View {
                         .accessibilityHidden(true)
                     pageButton("Próxima foto", symbol: "chevron.right", offset: 1)
                 }
-                if renameNotice != nil, Undo.manager.canUndo,
-                   Undo.manager.undoActionName == String(localized: "Renomear") {
+                if polaroid, let currentPhoto {
+                    Button("Texto", systemImage: "text.cursor") { writingOn = currentPhoto }
+                        .buttonStyle(GlassButtonStyle())
+                        .accessibilityIdentifier("polaroidWrite")
+                }
+                if let notice = undoNotice, Undo.manager.canUndo, Undo.manager.undoActionName == notice.action {
                     Button("Desfazer", systemImage: "arrow.uturn.backward") {
                         Undo.manager.undo()
                         context.processPendingChanges()
-                        renameNotice = nil
+                        undoNotice = nil
                     }
                     .buttonStyle(GlassButtonStyle())
                 }
@@ -127,11 +138,18 @@ struct PhotoViewer: View {
         .tint(BotanicalStyle.ink)
         .preferredColorScheme(.dark)
         .accessibilityAction(.escape, close)
-        .task(id: PrintInput(id: currentID, ready: images.photos[currentID] != nil)) {
+        .task(id: input) {
+            guard !Task.isCancelled else { return }
             printed = nil
-            guard polaroid, let full = images.photos[currentID] ?? thumbnails[currentID] else { return }
-            let faces = faceBoxes(currentID)
-            printed = await PolaroidFilter.print(full, id: currentID, faces: faces)
+            guard polaroid, let currentImage else { return }
+            let result = await PolaroidFilter.print(currentImage, id: input.id, faces: input.faces)
+            guard !Task.isCancelled else { return }
+            printed = (input, result)
+        }
+        .sheet(item: $writingOn) { photo in
+            PolaroidNoteEditor(note: PolaroidNote(data: photo.polaroidNote)) { data in
+                saveNote(data, on: photo)
+            }
         }
         .fullScreenCover(isPresented: $showingOriginal) {
             PhotoViewer(ids: ids, dates: dates, initialID: currentID, thumbnails: thumbnails, original: true,
@@ -142,34 +160,37 @@ struct PhotoViewer: View {
             zoomed = false
             select(id)
         }
-        .task(id: renameNotice) {
-            guard renameNotice != nil else { return }
+        .task(id: undoNotice?.id) {
+            guard undoNotice != nil else { return }
             try? await Task.sleep(for: .seconds(8))
-            if !Task.isCancelled { renameNotice = nil }
+            if !Task.isCancelled { undoNotice = nil }
         }
         .onDisappear { images.cancel() }
     }
 
-    private func faceBoxes(_ id: String) -> [CGRect] {
-        (notePhotos.first { $0.localIdentifier == id }?.faces ?? []).filter { !$0.isDeleted }.map(\.box)
+    private func faceBoxes(_ photo: Photo?) -> [CGRect] {
+        (photo?.faces ?? []).filter { !$0.isDeleted }.map(\.box)
     }
 
-    private func photoPage(_ id: String) -> some View {
+    private func photoPage(_ id: String, photo: Photo?) -> some View {
         let full = images.photos[id] ?? thumbnails[id]
+        let faces = faceBoxes(photo)
+        let note = PolaroidNote(data: photo?.polaroidNote).text
         return Group {
             if polaroid {
                 GeometryReader { geometry in
-                    ViewerPolaroid(width: max(44, min(geometry.size.width - 40, (geometry.size.height - 32) / 1.215))) {
+                    ViewerPolaroid(width: max(44, min(geometry.size.width - 40, (geometry.size.height - 32) / 1.215)),
+                                   date: dates[id], text: note) {
                         ZStack {
-                            PolaroidPrint(id: id, image: full, faces: faceBoxes(id))
+                            PolaroidPrint(id: id, image: full, faces: faces)
                                 .contentShape(Rectangle())
                                 .onTapGesture { showingOriginal = true }
                             if showingFaces, id == currentID, let full {
                                 // a cópia é um quadrado; os rostos seguem o mesmo recorte
                                 let side = min(full.size.width, full.size.height)
                                 PhotoFaces(photoID: id, imageSize: CGSize(width: side, height: side),
-                                           crop: FaceFraming.crop(imageSize: full.size, faces: faceBoxes(id))) {
-                                    renameNotice = UUID()
+                                           crop: FaceFraming.crop(imageSize: full.size, faces: faces)) {
+                                    undoNotice = (UUID(), String(localized: "Renomear"))
                                 }
                             }
                         }
@@ -187,14 +208,14 @@ struct PhotoViewer: View {
                     )
                     if showingFaces, !zoomed, id == currentID, let full {
                         PhotoFaces(photoID: id, imageSize: full.size,
-                                   crop: CGRect(x: 0, y: 0, width: 1, height: 1)) { renameNotice = UUID() }
+                                   crop: CGRect(x: 0, y: 0, width: 1, height: 1)) { undoNotice = (UUID(), String(localized: "Renomear")) }
                     }
                 }
             }
         }
         .tag(id)
         // Hidden faces keep the page one adjustable element (VoiceOver pages by swiping up/down).
-        .accessibilityElement(children: showingFaces ? .contain : .ignore)
+        .accessibilityElement(children: showingFaces || !note.isEmpty ? .contain : .ignore)
         .accessibilityAction(named: Text("Ver foto original")) { if polaroid { showingOriginal = true } }
         .accessibilityLabel(PhotoCaption.label(dates[id]))
         .accessibilityValue("\((ids.firstIndex(of: id) ?? 0) + 1) de \(ids.count)")
@@ -205,6 +226,18 @@ struct PhotoViewer: View {
             @unknown default: break
             }
         }
+    }
+
+    private func saveNote(_ data: Data?, on photo: Photo) {
+        guard !photo.isDeleted, photo.polaroidNote != data else { return }
+        let manager = context.undoManager
+        let action = String(localized: "Escrever na polaroid")
+        manager?.beginUndoGrouping()
+        photo.polaroidNote = data
+        context.processPendingChanges()
+        manager?.setActionName(action)
+        manager?.endUndoGrouping()
+        undoNotice = (UUID(), action)
     }
 
     private func pageButton(_ label: LocalizedStringKey, symbol: String, offset: Int) -> some View {
@@ -364,9 +397,16 @@ private struct PhotoFaces: View {
     private var actions: PeopleActions { PeopleActions(context: context, people: people) }
 }
 
-private struct PrintInput: Hashable {
+private struct PrintInput: Equatable {
     let id: String
-    let ready: Bool
+    let source: ObjectIdentifier?
+    let faces: [CGRect]
+
+    init(id: String, image: UIImage?, faces: [CGRect]) {
+        self.id = id
+        self.source = image.map(ObjectIdentifier.init)
+        self.faces = faces
+    }
 }
 
 /// A foto filtrada dentro da polaroid grande.
@@ -374,10 +414,12 @@ private struct PolaroidPrint: View {
     let id: String
     let image: UIImage?
     let faces: [CGRect]
-    @State private var printed: UIImage?
+    @State private var printed: (input: PrintInput, image: UIImage)?
 
     var body: some View {
-        let ready = image.flatMap { PolaroidFilter.cached($0, id: id, faces: faces) } ?? printed
+        let input = PrintInput(id: id, image: image, faces: faces)
+        let ready = printed.flatMap { $0.input == input ? $0.image : nil }
+            ?? image.flatMap { PolaroidFilter.cached($0, id: id, faces: faces) }
         Color.clear
             .overlay {
                 if let ready {
@@ -387,16 +429,20 @@ private struct PolaroidPrint: View {
                 }
             }
             .clipped()
-            .task(id: image.map { ObjectIdentifier($0) }) {
+            .task(id: input) {
                 guard let image else { return }
-                printed = await PolaroidFilter.print(image, id: id, faces: faces)
+                let result = await PolaroidFilter.print(image, id: input.id, faces: input.faces)
+                guard !Task.isCancelled else { return }
+                printed = (input, result)
             }
     }
 }
 
-/// A polaroid da tela cheia: moldura padrão, sem nada escrito. Arrastar a faixa de baixo a inclina.
+/// Dragging the caption strip tilts the print.
 private struct ViewerPolaroid<Content: View>: View {
     let width: CGFloat
+    let date: Date?
+    let text: String
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tilt: CGSize = .zero
@@ -408,7 +454,7 @@ private struct ViewerPolaroid<Content: View>: View {
                  shine: (reduceMotion ? 0 : sweep) + tilt.width * 0.45 - tilt.height * 0.25) {
             content()
         } strip: {
-            Color.clear
+            PolaroidFooter(width: width, date: date, text: text)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 2)
                     .onChanged { value in

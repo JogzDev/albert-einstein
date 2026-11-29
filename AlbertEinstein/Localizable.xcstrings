@@ -377,12 +377,6 @@
     "Busque por %@ no seletor de fotos." : {
       "extractionState" : "manual"
     },
-    "À mão" : {
-      "extractionState" : "manual"
-    },
-    "Área de escrita à mão" : {
-      "extractionState" : "manual"
-    },
     "Cancelar" : {
       "localizations" : {
         "pt-BR" : {
@@ -403,12 +397,6 @@
       "extractionState" : "manual"
     },
     "Deslize do canto superior direito para abrir a Central de Controle." : {
-      "extractionState" : "manual"
-    },
-    "Desfazer traço" : {
-      "extractionState" : "manual"
-    },
-    "Digitar" : {
       "extractionState" : "manual"
     },
     "Em comum" : {
@@ -436,6 +424,9 @@
       "extractionState" : "manual"
     },
     "Retomar apresentação" : {
+      "extractionState" : "manual"
+    },
+    "Texto" : {
       "extractionState" : "manual"
     },
     "Toque em Espelhamento de Tela, escolha a TV e volte ao app." : {
@@ -547,9 +538,6 @@
     "Esconder rostos" : {
 
     },
-    "Escreva com o dedo" : {
-      "extractionState" : "manual"
-    },
     "Escreva na polaroid" : {
       "extractionState" : "manual"
     },
@@ -557,9 +545,6 @@
       "extractionState" : "manual"
     },
     "Escrever na polaroid" : {
-      "extractionState" : "manual"
-    },
-    "Escrita à mão" : {
       "extractionState" : "manual"
     },
     "Espécie" : {

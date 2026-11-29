@@ -99,6 +99,45 @@ extension Polaroid where Strip == EmptyView {
     }
 }
 
+extension Polaroid where Strip == PolaroidFooter {
+    init(width: CGFloat, toned: Bool = true, date: Date?, text: String = "", @ViewBuilder photo: () -> Photo) {
+        self.init(width: width, toned: toned, photo: photo) {
+            PolaroidFooter(width: width, date: date, text: text)
+        }
+    }
+}
+
+struct PolaroidFooter: View {
+    let width: CGFloat
+    let date: Date?
+    var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: width >= 180 ? 2 : 0) {
+            if !text.isEmpty {
+                Text(verbatim: text)
+                    .lineLimit(width >= 180 ? 2 : 1)
+                    .accessibilityIdentifier("polaroidSavedText")
+            }
+            Text(verbatim: caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
+                .accessibilityHidden(true)
+        }
+        .font(.system(size: min(16, max(5, width * 0.083)), weight: .medium))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .padding(.horizontal, min(5, width * 0.025))
+        .padding(.bottom, min(5, width * 0.018))
+    }
+
+    private var caption: String {
+        guard let date else { return String(localized: "Sem data") }
+        if width >= 180 { return PhotoCaption.day(date) }
+        return date.formatted(.dateTime.day(.twoDigits).month(.twoDigits).locale(Locale(identifier: "pt_BR")))
+    }
+}
+
 #Preview {
     Polaroid(width: 180) {
         LinearGradient(colors: [.orange, .purple], startPoint: .top, endPoint: .bottom)

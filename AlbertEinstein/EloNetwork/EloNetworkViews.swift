@@ -86,7 +86,8 @@ private struct EloNodes: View, Equatable {
                             if scene.compact {
                                 PhotoDot(highlighted: highlight != nil && !dim)
                             } else {
-                                PhotoChip(id: id, faces: focus.photoFaces[id] ?? [], node: n.id, zoom: scene.zoom,
+                                PhotoChip(id: id, date: focus.photoAt[n.id]?.date, faces: focus.photoFaces[id] ?? [],
+                                          node: n.id, zoom: scene.zoom,
                                           highlighted: highlight != nil && !dim)
                             }
                         }
@@ -320,6 +321,7 @@ private struct PhotoDot: View {
 /// Foto na rede: uma polaroid pequena, com o recorte em torno dos rostos.
 private struct PhotoChip: View {
     let id: String
+    let date: Date?
     let faces: [CGRect]
     let node: Int
     let zoom: Float
@@ -331,7 +333,7 @@ private struct PhotoChip: View {
         // A polaroid é montada sempre no tamanho máximo e só encolhida pela escala: no zoom a
         // camada já pintada é reaproveitada, em vez de a CPU redesenhar degradês e foto a cada quadro.
         let scale = w / Self.drawnWidth
-        let drawn = Polaroid(width: Self.drawnWidth, toned: false) {
+        let drawn = Polaroid(width: Self.drawnWidth, toned: false, date: date) {
             FramedPhoto(id: id, faces: faces, side: 360)
         }
 
