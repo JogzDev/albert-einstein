@@ -69,20 +69,10 @@ nonisolated final class SoundScape: @unchecked Sendable {
         stop()
     }
 
-    func recordingDidStop() {
-        if enabled && !paused {
-            start()
-        } else {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
-    }
-
     private func start() {
         do {
             let session = AVAudioSession.sharedInstance()
-            if !BlowMonitor.shared.isRecording {
-                try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-            }
+            try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         } catch { return }
         if !built { build() }

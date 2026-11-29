@@ -13,7 +13,7 @@ Protótipo iOS do Challenge 4. A floresta reúne árvores e redes de fotos. Cada
 O que esperar:
 
 - A floresta começa vazia: árvores, redes, fotos e nomes ficam em cada aparelho e não vão pelo Git.
-- O app pede acesso às fotos e ao microfone (o sopro move a rede) e, se a opção for ligada em Ajustes, à localização.
+- O app pede acesso às fotos e, se a opção for ligada em Ajustes, à localização.
 - A rede e a floresta do Elo só existem na configuração **Debug**. Pelo botão Run o app compila sem otimização e roda mais lento.
 
 Para experimentar a interface com dados fictícios no simulador, adicione os argumentos `-demoAlbumNaming YES` e `-demoAlbumCrowd YES` em **Edit Scheme → Run → Arguments**. Deixe de fora `-demoAlbumCrowd YES` para ver a revisão de rostos com pendências. As imagens neste modo usam placeholders.

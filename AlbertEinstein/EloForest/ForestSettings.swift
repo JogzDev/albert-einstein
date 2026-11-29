@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Ajustes do Elo, guardados no UserDefaults. Os valores são multiplicadores: 1 = padrão.
 nonisolated enum AppSettings {
-    static let micSensitivityKey = "micSensitivity"
     static let motionSensitivityKey = "motionSensitivity"
     /// "clock", "system" (acompanha o iPhone), "light" ou "night".
     static let appearanceKey = "appearance"
@@ -18,7 +17,6 @@ nonisolated enum AppSettings {
     static let motionReactiveKey = "motionReactive"
     static let sensitivityRange: ClosedRange<Double> = 0.25...3.0
 
-    static var micSensitivity: Float { value(micSensitivityKey) }
     static var motionSensitivity: Float { value(motionSensitivityKey) }
     /// A rede reage ao celular sendo mexido (brilho e agitação)?
     static var motionReactive: Bool {

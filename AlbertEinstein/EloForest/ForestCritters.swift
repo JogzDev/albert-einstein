@@ -73,7 +73,8 @@ final class ForestCritters {
     }
 
     /// Árvore em foco (nil: voltam a passear).
-    func gather(at next: Perch?) {
+    func gather(at next: Perch?, size: Float = 1) {
+        for c in butterflies + fireflies { c.node.simdScale = SIMD3(repeating: size) }
         guard next != perch else { return }
         perch = next
         depart(night ? fireflies : butterflies)

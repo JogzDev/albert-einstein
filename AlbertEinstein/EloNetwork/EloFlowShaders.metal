@@ -204,8 +204,8 @@ kernel void elo_updateParticles(device Particle *particles [[buffer(0)]],
             // nasce dentro do núcleo e sai devagar: forma a bola densa e clara
             p.pos = N.pos + d * N.radius * (0.15 + 0.85 * elo_rnd(s));
             p.vel = d * (5.0 + 20.0 * elo_rnd(s));
-            // nó que ainda não apareceu não emite
-            if (N.appear < 0.05) p.life = 0.0;
+            // nó que ainda não apareceu, ou fora da seleção, não emite
+            if (N.appear < 0.05 || N.pad.x < 0.01) p.life = 0.0;
         } else {
             p.kind = 1u;
             p.life = 0.0;

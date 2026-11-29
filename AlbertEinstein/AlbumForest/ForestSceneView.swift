@@ -493,11 +493,16 @@ final class ForestCoordinator: NSObject {
                 entry.node.childNode(withName: "label", recursively: false)?.isHidden = true
                 setLighting(around: entry, network: true)
             }
+            // vistos de cima, pousam por fora da copa e um pouco maiores, para não sumirem
+            critters.calm = reduceMotion
+            critters.gather(at: .init(center: SIMD3(entry.info.x, 0, entry.info.z), radius: entry.radius * 1.8),
+                            size: 2.6)
             stage?.show(network, tree: entry.node, at: SIMD2(entry.info.x, entry.info.z), radius: entry.radius,
                         top: entry.top, yaw: yaw, animated: !reduceMotion)
             return
         }
         if id == nil {
+            if networkLit { gatherCritters() }
             networkLit = false
             stage?.hide()
         }
@@ -561,15 +566,20 @@ final class ForestCoordinator: NSObject {
         SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         let isNight = entry != nil
         // com a rede, a clareira fica clara o bastante para ler o gramado entre os ramos
-        ambient.light?.intensity = isNight ? (network ? 365 : 27) : dayAmbient
-        sun.light?.intensity = isNight ? (network ? 420 : 0) : daySun
-        treeLight.light?.intensity = isNight ? (network ? 450 : 1_360) : 0
+        ambient.light?.intensity = isNight ? (network ? 255 : 27) : dayAmbient
+        sun.light?.intensity = isNight ? (network ? 290 : 0) : daySun
+        treeLight.light?.intensity = isNight ? (network ? 320 : 1_360) : 0
         if let entry {
             treeLight.position = SCNVector3(entry.info.x + entry.radius * 0.35, entry.top + 3.5, entry.info.z)
             treeLight.light?.attenuationEndDistance = CGFloat(entry.radius * 1.5 + 3.5)
         }
         for node in scene.rootNode.childNodes where node.light == nil && node !== pivot {
+            // na rede os bichos pousados continuam à vista
             if node.name == "ground" || node.name == "grass" { continue }
+            if network && node === critters.root {
+                node.opacity = 1          // pode ter sido escondido antes de a rede ficar pronta
+                continue
+            }
             node.opacity = !isNight || node === entry?.node ? 1 : 0
         }
         SCNTransaction.commit()

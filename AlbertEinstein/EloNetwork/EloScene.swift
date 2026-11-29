@@ -142,6 +142,8 @@ nonisolated final class MemoryScene {
     // Foco
     /// Nós cujas ligações ficam escuras (pessoas não escolhidas).
     var dimmedNodes: Set<Int> = []
+    /// Só estes soltam partículas em volta: os que fazem parte da seleção.
+    var auraNodes: Set<Int> = []
     /// Fotos da pessoa tocada: as linhas delas acendem e as outras apagam. Vazio: tudo igual.
     var litPhotoNodes: Set<Int> = []
     /// Opacidade da árvore no centro (fica transparente no foco). Desliza até o alvo.
@@ -468,13 +470,19 @@ nonisolated final class MemoryScene {
     }
 
     private func stepLayout(_ dt: Float) {
+        // com tudo em lugar marcado (pessoas e fotos) não há o que simular, só deslizar até lá
+        let free = nodes.contains { !$0.pinned && !$0.isCore }
         guard isQuiescent else {
             wake()
-            relax(dt)
+            if free { relax(dt) }
             glideToTargets(dt)
             return
         }
         if asleep { return }
+        guard free else {
+            asleep = true
+            return
+        }
         let speed = relax(dt)
         restTime = speed < sleepSpeed ? restTime + dt : 0
         settleTime += dt
@@ -630,7 +638,7 @@ nonisolated final class MemoryScene {
             guard let t = n.target else { continue }
             let d = t - n.pos
             if simd_length(d) < 1.5 { n.pos = t; n.target = nil; continue }
-            n.pos += d * min(1, dt * 3.5)
+            n.pos += d * min(1, dt * 5)
         }
     }
 
@@ -791,6 +799,7 @@ nonisolated final class MemoryScene {
         var h = Hasher()
         h.combine(nodes.count)
         h.combine(selectedID)
+        h.combine(compact)
         h.combine(Int((zoom * 500).rounded()))
         h.combine(viewSize.x)
         h.combine(viewSize.y)
@@ -806,6 +815,41 @@ nonisolated final class MemoryScene {
 
     /// O quanto dá para afastar: o bastante para caber os anéis de uma rede com 60 pessoas.
     static let minZoom: Float = 0.08
+
+    // MARK: Visão de longe
+
+    /// Afastado a ponto de os nós se amontoarem: viram pontos, e as linhas voltam a aparecer.
+    private(set) var compact = false
+    /// Zoom e posições da última medida: com tudo parado não se mede de novo.
+    private var compactMeasured = 0
+
+    /// Mede o amontoado que haveria com os nós em tamanho normal (cerca de 30 pt na tela). Entra
+    /// com um quarto deles encostados e só sai quando quase nenhum está, para não ficar piscando.
+    func updateCompact() {
+        var h = Hasher()
+        h.combine(zoom)
+        for n in nodes {
+            h.combine(n.pos.x)
+            h.combine(n.pos.y)
+            h.combine(n.appear >= 1 && n.hide < 0.5)
+        }
+        let now = h.finalize()
+        guard now != compactMeasured else { return }
+        compactMeasured = now
+
+        let seen = nodes.filter { !$0.isCore && $0.appear >= 1 && $0.hide < 0.5 }
+        guard seen.count > 3, zoom > 0 else {
+            compact = false
+            return
+        }
+        let reach = 30 / zoom          // em unidades da rede
+        var touching = 0
+        for a in seen where seen.contains(where: { $0.id != a.id && simd_distance_squared($0.pos, a.pos) < reach * reach }) {
+            touching += 1
+        }
+        let share = Float(touching) / Float(seen.count)
+        compact = compact ? share > 0.08 : share > 0.25
+    }
 
     // MARK: Conversões
 

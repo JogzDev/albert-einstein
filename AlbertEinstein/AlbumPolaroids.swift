@@ -107,11 +107,16 @@ struct AlbumPolaroidGrid: View {
                 Button {
                     open(photo)
                 } label: {
-                    AlbumPolaroidFrame(caption: photo.date?.formatted(
-                        .dateTime.day().month(.abbreviated).locale(Locale(identifier: "pt_BR"))
-                    ), noteData: photo.polaroidNote) {
-                        AssetThumbnail(localIdentifier: photo.localIdentifier, specimen: true)
-                    }
+                    Color.clear
+                        .aspectRatio(1 / 1.215, contentMode: .fit)
+                        .overlay {
+                            GeometryReader { geometry in
+                                Polaroid(width: geometry.size.width, toned: false) {
+                                    FramedPhoto(id: photo.localIdentifier, faces: photo.faces.map(\.box))
+                                }
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.48), radius: 7, y: 4)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(PhotoCaption.label(photo.date))

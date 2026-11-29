@@ -64,6 +64,7 @@ final class FocusController {
     var people: [FocusPerson] { data.people }
     /// Fora de `data`: um rosto melhor troca a imagem sem recolher e refazer a rede.
     var faces: [String: FocusFace] = [:]
+    var photoFaces: [String: [CGRect]] = [:]
 
     @ObservationIgnored private(set) var photoAt: [Int: FocusPhoto] = [:]
     @ObservationIgnored private(set) var personNodes: [String: Int] = [:]
@@ -103,6 +104,7 @@ final class FocusController {
         scene = nil
         data = FocusData()
         faces = [:]
+        photoFaces = [:]
         selected = []
         photoAt = [:]
         personNodes = [:]
@@ -186,6 +188,11 @@ final class FocusController {
         s.litPhotoNodes = Set(photoAt.filter { $0.value.people.contains(personID) }.map(\.key))
     }
 
+    /// Toque fora: tira o destaque, se houver.
+    func clearHighlight() {
+        if let scene { clearHighlight(scene) }
+    }
+
     private func clearHighlight(_ s: MemoryScene) {
         s.selectedID = nil
         s.litPhotoNodes = []
@@ -260,45 +267,39 @@ final class FocusController {
         return s
     }
 
-    /// Foto com mais de uma escolhida brota de uma delas, nasce entre elas e se liga às outras;
-    /// foto de uma escolhida sozinha fica em leque na ponta do ramo dela, para fora da árvore.
+    /// Cada foto brota de uma das escolhidas, se liga às outras e voa direto para a vaga dela.
     private func addPhotos(_ photos: [FocusPhoto], for people: Set<String>, to s: MemoryScene) {
         guard let base else { return }
         s.endDrag()
         s.trimGraph(nodes: base.nodes, links: base.links)
+
+        // as pessoas à mostra, sempre na mesma ordem: a mesma seleção dá a mesma rede
+        let shown = personNodes.filter { people.contains($0.key) }.map(\.value).sorted()
+        let index = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($0.element, $0.offset) })
+        let entries: [(photo: FocusPhoto, people: [Int])] = photos.prefix(MemoryScene.maxNodes - base.nodes)
+            .compactMap { photo in
+                let ids = photo.people.filter(people.contains).compactMap { personNodes[$0] }
+                guard !ids.isEmpty else { return nil }
+                return (photo, ids)
+            }
+        let places = EloPhotoSlots.layout(people: shown.map { s.nodes[$0].pos },
+                                          photos: entries.map { $0.people.compactMap { index[$0] } })
+
         var newNodes: [MemoryNode] = []
         var newLinks: [MemoryLink] = []
         var map: [Int: FocusPhoto] = [:]
-        var nextID = base.nodes
-
-        var fan: [Int: [FocusPhoto]] = [:]
-        for p in photos {
-            let ids = p.people.filter(people.contains).compactMap { personNodes[$0] }
-            guard let first = ids.first else { continue }
-            fan[first, default: []].append(p)
-        }
-        for (owner, list) in fan.sorted(by: { $0.key < $1.key }) {
-            let op = s.nodes[owner].pos
-            let out = simd_length(op) > 1 ? simd_normalize(op) : SIMD2<Float>(0, -1)
-            let baseAngle = atan2(out.y, out.x)
-            for (i, p) in list.enumerated() where nextID < MemoryScene.maxNodes {
-                let others = p.people.filter(people.contains).compactMap { personNodes[$0] }.filter { $0 != owner }
-                let rest = Float.random(in: 105...150)
-                let pos: SIMD2<Float>
-                if let other = others.first {
-                    pos = (op + s.nodes[other].pos) * 0.5 + SIMD2(Float.random(in: -20...20), Float.random(in: -20...20))
-                } else {
-                    let spread = Float(i) - Float(list.count - 1) / 2
-                    let a = baseAngle + spread * 0.42
-                    pos = op + SIMD2(cos(a), sin(a)) * rest
-                }
-                let n = MemoryNode(id: nextID, parent: owner, photoID: p.id, depth: 2, pos: pos,
-                                   restLength: rest, radius: 16)
-                n.revealDelay = Float(i) * 0.18
-                newNodes.append(n)
-                map[n.id] = p
-                for o in others { newLinks.append(MemoryLink(a: n.id, b: o, kind: .person, strength: 0.7)) }
-                nextID += 1
+        for (i, (entry, place)) in zip(entries, places).enumerated() {
+            let owner = entry.people[0]
+            let from = s.nodes[owner].pos
+            let n = MemoryNode(id: base.nodes + i, parent: owner, photoID: entry.photo.id, depth: 2,
+                               pos: from + (place - from) * 0.35, restLength: simd_distance(from, place), radius: 16)
+            n.target = place
+            n.pinned = true                       // a simulação de forças não mexe nela
+            n.revealDelay = Float(i) * 0.012
+            newNodes.append(n)
+            map[n.id] = entry.photo
+            for other in entry.people.dropFirst() {
+                newLinks.append(MemoryLink(a: n.id, b: other, kind: .person, strength: 0.7))
             }
         }
         s.appendGraph(newNodes, links: newLinks)
@@ -318,6 +319,8 @@ final class FocusController {
         guard let s = s ?? scene else { return }
         let chosen = Set(selected)
         s.dimmedNodes = chosen.isEmpty ? [] : Set(personNodes.filter { !chosen.contains($0.key) }.map(\.value))
+        // as pessoas escolhidas e, com as fotos abertas, as fotos delas (`photoAt` está vazio antes)
+        s.auraNodes = Set(personNodes.filter { chosen.contains($0.key) }.map(\.value)).union(photoAt.keys)
     }
 }
 #endif

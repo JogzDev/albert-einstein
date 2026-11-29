@@ -171,14 +171,6 @@ nonisolated final class EloFlowRenderer {
         u.bloomStrength += 0.9 * shake
         u.turbMag *= 1 + 0.9 * shake
 
-        // soprar no microfone: vento que empurra as partículas (o mic fica embaixo: o sopro vai para cima)
-        let blow = BlowMonitor.shared.level(dt: dt)
-        if blow > 0 {
-            let angle = -Float.pi / 2 + sin(time * 1.9) * 0.55
-            u.wind = SIMD2<Float>(cos(angle), sin(angle)) * (blow * 900)
-            u.turbMag *= 1 + 2.2 * blow
-        }
-
         lock.lock()
         if let old = pending { busy[old.slot] = false }      // quadro que a GPU não chegou a pegar
         pending = Frame(slot: slot, u: u, nodes: counts.nodes, edges: counts.edges, active: counts.active)
@@ -311,6 +303,7 @@ nonisolated final class EloFlowRenderer {
         let np = nodeBuffers[slot].contents().bindMemory(to: EloGPUNode.self, capacity: Self.maxNodes)
         for i in 0..<nodeCount {
             let n = nodes[i]
+            let emits = scene.auraNodes.contains(n.id)
             np[i] = EloGPUNode(pos: n.pos,
                             radius: n.radius,
                             appear: n.appear * (1 - n.hide),
@@ -318,7 +311,7 @@ nonisolated final class EloFlowRenderer {
                             phase: Float(n.id) * 1.7,
                             // A aura do núcleo acompanha o crescimento e o recolhimento da rede
                             // e fica transparente junto com a árvore no foco.
-                            pad: SIMD2<Float>((1 - n.hide) * (n.isCore ? n.appear * scene.treeAlpha : scene.auraLevel),
+                            pad: SIMD2<Float>(emits ? (1 - n.hide) * scene.auraLevel : 0,
                                               scene.hasCore ? 1 : 0))
         }
 
@@ -477,7 +470,8 @@ nonisolated final class EloFlowRenderer {
         // `total / plain` é o quanto a densidade de cada linha muda a quantidade
         let share = plain > 0 ? total / plain : 0
         let riders = min(Int(Float(edgeCount * Self.calmRiders) * share), maxParticles)
-        let aura = min(600 + nodeCount * 60, maxParticles - riders)
+        // a nuvem só existe em volta dos selecionados; sem seleção, nenhuma partícula é calculada
+        let aura = scene.auraNodes.isEmpty ? 0 : min(nodeCount * 80, maxParticles - riders)
         let scaledRiders = Int(Float(riders) * particleScale)
         let scaledAura = Int(Float(aura) * particleScale)
         let active = nodeCount == 0 ? 0 : scaledRiders + scaledAura

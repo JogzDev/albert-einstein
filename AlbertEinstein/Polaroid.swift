@@ -3,6 +3,11 @@ import SwiftUI
 /// Matte instant-photo paper. The static frame stays cheap while the roots scroll.
 struct Polaroid<Photo: View, Strip: View>: View {
     let width: CGFloat
+    /// Falso quando a foto já vem com o filtro: dispensa o retoque ao vivo e a moldura ganha
+    /// o brilho de uma polaroid de verdade.
+    var toned = true
+    /// Desloca o reflexo, em larguras do cartão (inclinar a foto faz a luz correr).
+    var shine: CGFloat = 0
     @ViewBuilder var photo: Photo
     @ViewBuilder var strip: Strip
 
@@ -16,6 +21,7 @@ struct Polaroid<Photo: View, Strip: View>: View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack(alignment: .topLeading) {
             shape.fill(BotanicalStyle.polaroidPaper)
+            if !toned { paperShade }
             window.offset(x: bezel, y: bezel)
             strip
                 .foregroundStyle(BotanicalStyle.polaroidCaption)
@@ -23,24 +29,73 @@ struct Polaroid<Photo: View, Strip: View>: View {
                 .offset(x: bezel, y: bezel + photoSide + stripHeight * 0.06)
         }
         .frame(width: width, height: height)
+        .overlay { if !toned { glare } }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(.black.opacity(0.08), lineWidth: max(width * 0.004, 0.5)))
+        .overlay(shape.strokeBorder(edgeLight, lineWidth: max(width * (toned ? 0.004 : 0.007), 0.5)))
+    }
+
+    /// O papel não é uma chapa branca: clareia de um canto e escurece de leve no outro.
+    private var paperShade: some View {
+        LinearGradient(stops: [.init(color: .white.opacity(0.7), location: 0),
+                               .init(color: .clear, location: 0.42),
+                               .init(color: .black.opacity(0.09), location: 1)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// Quina iluminada em cima e sombreada embaixo, para o cartão ter espessura.
+    private var edgeLight: LinearGradient {
+        LinearGradient(colors: toned ? [.black.opacity(0.08)] : [.white.opacity(0.95), .black.opacity(0.22)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// O verniz: uma faixa larga e outra fina de luz atravessando o cartão em diagonal.
+    /// Só degradês simples, para dezenas de polaroids na rede não pesarem.
+    private var glare: some View {
+        ZStack {
+            band(width: width * 0.52, strength: 0.27)
+                .offset(x: width * (-0.12 + shine))
+            band(width: width * 0.13, strength: 0.22)
+                .offset(x: width * (0.28 + shine * 1.25))
+        }
+        .frame(width: width, height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func band(width bandWidth: CGFloat, strength: Double) -> some View {
+        LinearGradient(colors: [.white.opacity(0), .white.opacity(strength), .white.opacity(0)],
+                       startPoint: .leading, endPoint: .trailing)
+            .frame(width: bandWidth, height: height * 1.8)
+            .rotationEffect(.degrees(28))
     }
 
     private var window: some View {
         let edge = RoundedRectangle(cornerRadius: corner * 0.35, style: .continuous)
         return photo
-            .saturation(0.9)
-            .contrast(0.95)
+            .saturation(toned ? 0.9 : 1)
+            .contrast(toned ? 0.95 : 1)
             .frame(width: photoSide, height: photoSide)
             .clipShape(edge)
+            .overlay {
+                if !toned {
+                    // a foto fica um pouco funda no papel, com o reflexo do plástico no alto
+                    ZStack {
+                        LinearGradient(colors: [.black.opacity(0.28), .clear], startPoint: .top,
+                                       endPoint: UnitPoint(x: 0.5, y: 0.05))
+                        RadialGradient(colors: [.white.opacity(0.2), .clear], center: UnitPoint(x: 0.18, y: 0.1),
+                                       startRadius: 0, endRadius: photoSide * 0.75)
+                    }
+                    .clipShape(edge)
+                    .allowsHitTesting(false)
+                }
+            }
             .overlay(edge.strokeBorder(.black.opacity(0.18), lineWidth: max(width * 0.004, 0.5)))
     }
 }
 
 extension Polaroid where Strip == EmptyView {
-    init(width: CGFloat, @ViewBuilder photo: () -> Photo) {
-        self.init(width: width, photo: photo, strip: { EmptyView() })
+    init(width: CGFloat, toned: Bool = true, @ViewBuilder photo: () -> Photo) {
+        self.init(width: width, toned: toned, photo: photo, strip: { EmptyView() })
     }
 }
 

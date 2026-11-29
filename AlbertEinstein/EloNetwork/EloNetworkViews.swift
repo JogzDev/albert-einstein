@@ -12,6 +12,7 @@ struct EloNodesLayer: View {
             if let scene = focus.scene {
                 // lê a data para conferir a cada tique; redesenha só se o carimbo mudou
                 let _ = context.date
+                let _ = scene.updateCompact()
                 EloNodes(scene: scene, focus: focus, stamp: scene.drawStamp, onPhoto: onPhoto)
                     .equatable()
             }
@@ -39,6 +40,7 @@ private struct EloNodes: View, Equatable {
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { scene.autoFit = true }
+                .onTapGesture { focus.clearHighlight() }
                 .accessibilityHidden(true)
 
             // a raiz é a árvore: tocar nela seleciona todas as pessoas, ou tira a seleção
@@ -64,7 +66,15 @@ private struct EloNodes: View, Equatable {
                 let dim = highlight.map { !$0.contains(n.id) } ?? false
                 let shaded = !chosen.isEmpty && n.person.map { !chosen.contains($0.id) } == true
                 Group {
-                    if let p = n.person {
+                    if let p = n.person, scene.compact {
+                        PersonDot(person: p, selected: scene.selectedID == n.id
+                                  || (focus.phase == .choosing && chosen.contains(p.id)))
+                            .onTapGesture { tap(n, p) }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(p.name)
+                            .accessibilityAddTraits(chosen.contains(p.id) ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { tap(n, p) }
+                    } else if let p = n.person {
                         PersonBall(person: p, face: focus.faces[p.id], zoom: scene.zoom, crowded: focus.crowded,
                                    selected: chosen.contains(p.id) || scene.selectedID == n.id,
                                    // de longe os nomes se atropelam: fica o de quem foi tocado
@@ -76,8 +86,17 @@ private struct EloNodes: View, Equatable {
                             .accessibilityAddTraits(chosen.contains(p.id) ? [.isButton, .isSelected] : .isButton)
                             .accessibilityAction { tap(n, p) }
                     } else if let id = n.photoID {
-                        PhotoChip(id: id, node: n.id, zoom: scene.zoom, highlighted: highlight != nil && !dim)
+                        Group {
+                            if scene.compact {
+                                PhotoDot(highlighted: highlight != nil && !dim)
+                            } else {
+                                PhotoChip(id: id, faces: focus.photoFaces[id] ?? [], node: n.id, zoom: scene.zoom,
+                                          highlighted: highlight != nil && !dim)
+                            }
+                        }
                             .onTapGesture {
+                                // foto fora do destaque conta como toque fora: só desfaz o destaque
+                                guard !dim else { return focus.clearHighlight() }
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 onPhoto(id)
                             }
@@ -95,7 +114,6 @@ private struct EloNodes: View, Equatable {
                 .animation(.easeOut(duration: 0.3), value: shaded)
                 .scaleEffect(CGFloat(0.3 + 0.7 * n.appear))
                 .opacity(Double(min(n.appear * 1.6, 1)))
-                .gesture(moveGesture(n.id))
                 .allowsHitTesting(n.appear > 0.5 && n.hide < 0.5)
                 .position(scene.screenPoint(n.pos))
                 .zIndex(n.person != nil ? 1 : 0)
@@ -132,7 +150,6 @@ private struct EloNodes: View, Equatable {
     private var panGesture: some Gesture {
         DragGesture(minimumDistance: 14)
             .onChanged { v in
-                guard scene.draggingID == nil else { return }   // arrastando uma foto: não move a câmera
                 if panStart == nil {
                     panStart = scene.cam
                     scene.autoFit = false
@@ -153,22 +170,6 @@ private struct EloNodes: View, Equatable {
                 scene.zoom = min(max((zoomStart ?? 1) * Float(v.magnification), MemoryScene.minZoom), 3)
             }
             .onEnded { _ in zoomStart = nil }
-    }
-
-    private func moveGesture(_ id: Int) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.3)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .onChanged { value in
-                guard case .second(true, let drag) = value else { return }
-                if scene.draggingID != id {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    scene.beginDrag(id)
-                }
-                if let drag {
-                    scene.drag(id, translation: SIMD2(Float(drag.translation.width), Float(drag.translation.height)))
-                }
-            }
-            .onEnded { _ in scene.endDrag() }
     }
 }
 
@@ -286,37 +287,57 @@ struct FaceFill: View {
     }
 }
 
+// MARK: - De longe
+
+/// Pessoa vista de longe: um ponto na cor dela. A área de toque continua com 44 pt.
+private struct PersonDot: View {
+    let person: FocusPerson
+    let selected: Bool
+
+    var body: some View {
+        let side: CGFloat = selected ? 13 : 9
+        Circle()
+            .fill(Color(hex: person.colorHex))
+            .frame(width: side, height: side)
+            .overlay { if selected { Circle().strokeBorder(.white, lineWidth: 2) } }
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+    }
+}
+
+/// Foto vista de longe: um retângulo pequeno, cor de papel.
+private struct PhotoDot: View {
+    let highlighted: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1)
+            .fill(Color(hex: 0xF5F2EA))
+            .frame(width: highlighted ? 8 : 6, height: highlighted ? 10 : 7.5)
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+    }
+}
+
 // MARK: - Foto
 
-/// Foto na rede: um quadradinho de longe; ao ampliar ganha a margem de polaroid.
+/// Foto na rede: uma polaroid pequena, com o recorte em torno dos rostos.
 private struct PhotoChip: View {
     let id: String
+    let faces: [CGRect]
     let node: Int
     let zoom: Float
     var highlighted = false
-    @State private var image: UIImage?
 
     var body: some View {
-        let w = zoom.isFinite ? min(max(44 * CGFloat(zoom), 24), 110) : 26
-        let polaroid = w > 62
+        let w = zoom.isFinite ? min(max(50 * CGFloat(zoom), 28), 124) : 30
         let glow = Color(hex: 0xBFFFC4)
 
-        ZStack {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Elo.mist.overlay { Image(systemName: "photo").font(.system(size: w * 0.4)).foregroundStyle(.white.opacity(0.7)) }
-            }
+        Polaroid(width: w, toned: false) {
+            FramedPhoto(id: id, faces: faces, side: 360)
         }
-        .frame(width: w, height: w)
-        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-        .padding(polaroid ? EdgeInsets(top: 5, leading: 5, bottom: 16, trailing: 5)
-                          : EdgeInsets(top: 2.5, leading: 2.5, bottom: 2.5, trailing: 2.5))
-        .background(Color(hex: 0xF5F2EA), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         .shadow(color: glow.opacity(highlighted ? 0.95 : 0.5), radius: highlighted ? 14 : 6)
         .rotationEffect(.degrees(Double((node * 37) % 13) - 6))
-        .contentShape(Rectangle())
-        .task(id: id) { image = await PhotoLibrary.thumbnail(for: id, side: 260) }
+        .contentShape(Rectangle().inset(by: min(0, (w - 44) / 2)))
     }
 }
 

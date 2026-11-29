@@ -233,7 +233,8 @@ final class EloNetworkStage: NSObject {
         guard let view else { return distance }
         let fov = Float(cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
         let focal = Float(view.bounds.height) * 0.5 / tan(fov * 0.5)
-        let onScreen = max(Self.treeSize * zoom, 62)
+        // de longe a árvore também encolhe, para não tampar o miolo das linhas
+        let onScreen = max(Self.treeSize * zoom, network?.compact == true ? 28 : 62)
         return min(max(2 * treeRadius * focal / onScreen + treeTop * 0.85, 12), 900)
     }
 

@@ -1,7 +1,7 @@
 #if DEBUG
 import SwiftUI
 
-/// Ajustes da floresta, como no Elo: aparência, tempo, tela, som, sopro e movimento.
+/// Ajustes da floresta, como no Elo: aparência, tempo, tela, som e movimento.
 struct ForestSettingsSheet: View {
     var locationMessage: String?
 
@@ -13,7 +13,6 @@ struct ForestSettingsSheet: View {
     @AppStorage(AppSettings.ambienceVolumeKey) private var ambienceVolume = AppSettings.defaultAmbienceVolume
     @AppStorage(AppSettings.effectsVolumeKey) private var effectsVolume = AppSettings.defaultEffectsVolume
     @AppStorage(AppSettings.motionReactiveKey) private var motionReactive = true
-    @AppStorage("micSensitivity") private var mic: Double = 1
     @AppStorage("motionSensitivity") private var motion: Double = 1
     @State private var brightness = ScreenBrightness.value
 
@@ -64,14 +63,6 @@ struct ForestSettingsSheet: View {
                 Section("Som") { ForestSoundControls() }
 
                 Section {
-                    slider($mic, in: AppSettings.sensitivityRange, label: "Sopro", low: "wind", high: "wind")
-                } header: {
-                    Text("Microfone")
-                } footer: {
-                    Text("Quanto mais alto, mais forte o sopro empurra as partículas da rede.")
-                }
-
-                Section {
                     Toggle("Reagir ao movimento", isOn: $motionReactive)
                     slider($motion, in: AppSettings.sensitivityRange, label: "Mexer o celular",
                            low: "iphone", high: "iphone.radiowaves.left.and.right")
@@ -88,7 +79,6 @@ struct ForestSettingsSheet: View {
                     ambienceVolume = AppSettings.defaultAmbienceVolume
                     effectsVolume = AppSettings.defaultEffectsVolume
                     motionReactive = true
-                    mic = 1
                     motion = 1
                 }
             }

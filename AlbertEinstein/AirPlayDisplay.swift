@@ -121,23 +121,22 @@ struct AirPlayPolaroid: View {
     var body: some View {
         let scale = min(displayScale, 3840 / max(1, viewport.width, viewport.height))
         let request = CGSize(width: viewport.width * scale, height: viewport.height * scale)
-        let size = isFullSize
-            ? PhotoFit.rect(imageSize: image?.size ?? CGSize(width: 1, height: 1), viewport: viewport).size
-            : viewport
-        AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), interactive: isFullSize, photoSize: size,
-                           noteData: photo.polaroidNote) {
+        Polaroid(width: isFullSize ? min(viewport.width, viewport.height / 1.215) : viewport.width,
+                 toned: false) {
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: isFullSize ? .fit : .fill)
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 PhotoPlaceholder()
             }
         }
+        .shadow(color: .black.opacity(0.48), radius: 12, y: 6)
         .task(id: request) {
             for await image in PhotoLibrary.images(for: photo.localIdentifier, size: request) {
                 guard !Task.isCancelled else { return }
-                self.image = image
+                let print = await PolaroidFilter.print(image, id: photo.localIdentifier,
+                                                       faces: photo.faces.map(\.box))
+                guard !Task.isCancelled else { return }
+                self.image = print
             }
         }
     }

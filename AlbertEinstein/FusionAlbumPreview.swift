@@ -120,6 +120,7 @@ struct FusionAlbumPreview: View {
         }
         .onChange(of: data, initial: true) { elo?.show(data) }
         .onChange(of: focusFaces(photos), initial: true) { _, faces in elo?.faces = faces }
+        .onChange(of: photoFaces(photos), initial: true) { _, faces in elo?.photoFaces = faces }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $panel, onDismiss: playPendingGrowth) { route in
             if route == .search {
@@ -214,6 +215,14 @@ struct FusionAlbumPreview: View {
                 .padding(.bottom, 5)
             }
         }
+    }
+
+    /// Onde estão os rostos de cada foto, para o recorte das polaroids.
+    private func photoFaces(_ photos: [Photo]) -> [String: [CGRect]] {
+        guard elo != nil else { return [:] }
+        return Dictionary(photos.map { photo in
+            (photo.localIdentifier, photo.faces.filter { !$0.isDeleted }.map(\.box))
+        }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Como na rede anterior: o maior rosto de cada pessoa entre as fotos desta rede.

@@ -58,7 +58,6 @@ struct FusionPreview: View {
     @State private var report: ForestWeather?
     @State private var reportPlace: ForestPlace?
     @AppStorage(AppSettings.motionReactiveKey) private var motionReactive = true
-    @State private var listening = false
     // telas abertas pelos botões
     @State private var panel: Panel?
     @State private var renaming: Album?
@@ -146,11 +145,11 @@ struct FusionPreview: View {
             } else if phase == .background {
                 SoundScape.shared.pause()
             }
-            updateSensors()
+            updateMotionSensor()
         }
-        .onChange(of: openedAlbum?.persistentModelID) { updateSensors() }
-        .onChange(of: airPlay.isOpen) { updateSensors() }
-        .onChange(of: motionReactive) { updateSensors() }
+        .onChange(of: openedAlbum?.persistentModelID) { updateMotionSensor() }
+        .onChange(of: airPlay.isOpen) { updateMotionSensor() }
+        .onChange(of: motionReactive) { updateMotionSensor() }
         .onChange(of: soundOn, initial: true) { SoundScape.shared.configure(enabled: soundOn) }
         .onChange(of: ambienceVolume, initial: true) { SoundScape.shared.setAmbienceVolume(ambienceVolume) }
         .onChange(of: effectsVolume, initial: true) { SoundScape.shared.setEffectsVolume(effectsVolume) }
@@ -437,14 +436,11 @@ struct FusionPreview: View {
         deletingAlbum = nil
     }
 
-    /// Microfone e sensor de movimento só ficam ligados enquanto uma rede está aberta.
-    private func updateSensors() {
-        let wanted = phase == .active && openedAlbum != nil && !airPlay.isOpen
+    /// O sensor de movimento só fica ligado com uma rede aberta e a reação ativada.
+    private func updateMotionSensor() {
+        let wanted = phase == .active && openedAlbum != nil && !airPlay.isOpen && motionReactive
         // as duas chamadas podem se repetir sem efeito
-        if wanted && motionReactive { ShakeMonitor.shared.start() } else { ShakeMonitor.shared.stop() }
-        guard wanted != listening else { return }
-        listening = wanted
-        if wanted { BlowMonitor.shared.start() } else { BlowMonitor.shared.stop() }
+        if wanted { ShakeMonitor.shared.start() } else { ShakeMonitor.shared.stop() }
     }
 
     private func refreshWeather(for place: ForestPlace) async {
@@ -502,7 +498,7 @@ struct FusionPreview: View {
                     let id = photo.localIdentifier
                     group.addTask {
                         let image = await PhotoLibrary.image(for: id, size: CGSize(width: 270, height: 270),
-                                                             contentMode: .aspectFill, read: .local)
+                                                             contentMode: .aspectFit, read: .local)
                         return (id, image)
                     }
                 }
@@ -514,11 +510,15 @@ struct FusionPreview: View {
             var cards: [ForestDrop.Card] = []
             for (album, photo) in sample {
                 let id = photo.localIdentifier
-                let size = CGSize(width: 124, height: 124)
-                let frame = AlbumPolaroidFrame(caption: photo.date.map(PhotoCaption.day), photoSize: size,
-                                               noteData: photo.polaroidNote) {
-                    if let image = images[id] { Image(uiImage: image).resizable().scaledToFill().frame(width: size.width, height: size.height) }
-                    else { PhotoPlaceholder() }
+                let faces = photo.faces.map(\.box)
+                var print: UIImage?
+                if let image = images[id] { print = await PolaroidFilter.print(image, id: id, faces: faces) }
+                let frame = Polaroid(width: 140, toned: false) {
+                    if let print {
+                        Image(uiImage: print).resizable().scaledToFill()
+                    } else {
+                        PhotoPlaceholder()
+                    }
                 }
                 let renderer = ImageRenderer(content: frame)
                 renderer.scale = 1.5

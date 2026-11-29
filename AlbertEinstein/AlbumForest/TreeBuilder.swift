@@ -776,7 +776,6 @@ enum TreeBuilder {
         canopy.runAction(.repeatForever(sway))
 
         addLabel(info.name, to: root, at: top)
-        addRing(to: root, radius: radius)
 
         return Built(node: root, canopy: canopy, top: top, radius: radius, windMaterials: [leafMat])
     }
@@ -845,21 +844,6 @@ enum TreeBuilder {
         root.addChildNode(holder)
     }
 
-    private static func addRing(to root: SCNNode, radius: Float) {
-        let ring = SCNTorus(ringRadius: CGFloat(radius + 0.7), pipeRadius: 0.05)
-        let rm = SCNMaterial()
-        rm.lightingModel = .constant
-        rm.diffuse.contents = UIColor(red: 0.6, green: 1, blue: 0.55, alpha: 1)
-        ring.materials = [rm]
-        let ringNode = SCNNode(geometry: ring)
-        ringNode.name = "ring"
-        ringNode.position = SCNVector3(0, 0.06, 0)
-        ringNode.castsShadow = false
-        ringNode.isHidden = true
-        let pulse = SCNAction.sequence([.fadeOpacity(to: 0.35, duration: 0.9), .fadeOpacity(to: 1, duration: 0.9)])
-        ringNode.runAction(.repeatForever(pulse))
-        root.addChildNode(ringNode)
-    }
 }
 
 #endif
