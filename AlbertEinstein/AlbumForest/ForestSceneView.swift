@@ -22,8 +22,33 @@ struct ForestDrop: Equatable {
     static func == (a: Self, b: Self) -> Bool { a.id == b.id }
 }
 
-enum TreeShape {
-    case round, pine, cypress, baobab, willow
+enum TreeShape: String, CaseIterable, Identifiable {
+    case round, pine, cypress, baobab, willow, acacia
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .round: "Redonda"
+        case .pine: "Pinheiro"
+        case .cypress: "Cipreste"
+        case .baobab: "Baobá"
+        case .willow: "Chorão"
+        case .acacia: "Acácia"
+        }
+    }
+
+    /// O formato e a cor de uma árvore: os escolhidos ou, em árvores antigas, os da espécie.
+    static func look(of tree: Tree) -> (colorHex: UInt32, shape: TreeShape) {
+        let fallback: (colorHex: UInt32, shape: TreeShape) = switch TreeSpecies(rawValue: tree.species) ?? .ipe {
+        case .ipe: (0xCE917C, .round)
+        case .araucaria: (0x89C77E, .pine)
+        case .figueira: (0xA4C673, .baobab)
+        case .palmeira: (0x7FB79B, .willow)
+        }
+        return (tree.colorHex.map { UInt32(truncatingIfNeeded: $0) } ?? fallback.colorHex,
+                tree.shape.flatMap(TreeShape.init(rawValue:)) ?? fallback.shape)
+    }
 }
 
 struct ForestTreeInfo: Equatable {
@@ -39,12 +64,7 @@ struct ForestTreeInfo: Equatable {
         id = tree.persistentModelID
         seed = tree.createdAt.timeIntervalSinceReferenceDate.bitPattern
         name = tree.name
-        switch TreeSpecies(rawValue: tree.species) ?? .ipe {
-        case .ipe: (colorHex, shape) = (0xCE917C, .round)
-        case .araucaria: (colorHex, shape) = (0x89C77E, .pine)
-        case .figueira: (colorHex, shape) = (0xA4C673, .baobab)
-        case .palmeira: (colorHex, shape) = (0x7FB79B, .willow)
-        }
+        (colorHex, shape) = TreeShape.look(of: tree)
         let angle = Float(index - 1) * 2.399963 + 0.4
         let radius: Float = index == 0 ? 0 : min(24, 9 + 3.1 * sqrt(Float(index - 1)))
         x = cos(angle) * radius
@@ -61,6 +81,11 @@ struct ForestSceneView: UIViewRepresentable {
     let hubInWindow: CGPoint
     var hubDiameter: CGFloat = 63
     let isInFocus: Bool
+    /// Rede aberta, desenhada no chão em volta da árvore (como no Elo).
+    var network: MemoryScene? = nil
+    /// Hora do dia e tempo da floresta.
+    var light: ForestLight = .day
+    var weather: ForestWeather? = nil
     let animates: Bool
     let onSelect: (PersistentIdentifier?) -> Void
     let onOpenPhoto: (ForestPhotoReference) -> Void
@@ -76,12 +101,14 @@ struct ForestSceneView: UIViewRepresentable {
         coordinator.reduceMotion = reduceMotion
         coordinator.onSelect = onSelect
         coordinator.onOpenPhoto = onOpenPhoto
-        let playback = animates && !reduceMotion
+        // a rede é desenhada quadro a quadro: com ela aberta a cena não pode parar
+        let playback = animates && (!reduceMotion || network != nil)
         if view.isPlaying != playback { view.isPlaying = playback }
         if view.rendersContinuously != playback { view.rendersContinuously = playback }
         coordinator.sync(trees)
+        coordinator.setEnvironment(light: light, weather: weather)
         coordinator.focus(selectedID)
-        coordinator.setNight(nightID, anchor: hubInWindow, diameter: hubDiameter, inFocus: isInFocus)
+        coordinator.setNight(nightID, anchor: hubInWindow, diameter: hubDiameter, inFocus: isInFocus, network: network)
         if let drop, drop.id != coordinator.lastDropID {
             coordinator.lastDropID = drop.id
             coordinator.drop(drop)
@@ -128,6 +155,24 @@ final class ForestCoordinator: NSObject {
     private var didFocus = false
     private var initialized = false
     private var ghostMats: [(SCNMaterial, SCNBlendMode, CGFloat, Bool)] = []
+    private var stage: EloNetworkStage?
+    private var networkLit = false
+
+    private struct Environment: Equatable {
+        let light: ForestLight
+        let weather: ForestWeather?
+    }
+    private var environment: Environment?
+    private var dayAmbient: CGFloat = 420
+    private var daySun: CGFloat = 1050
+    private var wind: Float = 1
+    private let critters = ForestCritters()
+    private let nightSky = ForestScenery.nightSky()
+    private var mountainMaterial: SCNMaterial?
+    /// Alcança a lua e as estrelas, atrás das montanhas.
+    private static let farPlane: Double = 640
+    /// Borboletas e abelhas soltas: dormem à noite.
+    private var dayInsects: [SCNNode] = []
 
     private var yaw: Float = 0.6
     private var pitch: Float = -0.45
@@ -141,6 +186,39 @@ final class ForestCoordinator: NSObject {
         return max(12, min((cameraLimit - off) / max(cos(pitch), 0.25), 60))
     }
 
+    /// O mais perto que a câmera chega: o círculo dos bichos pousados ainda cabe inteiro, entre a barra
+    /// de cima e o painel de baixo.
+    private func closestDistance(to entry: Entry) -> Float {
+        let size = view?.bounds.size ?? .zero
+        let aspect = size.height > 0 ? Float(size.width / size.height) : 0.46
+        let tanV = tan(Float(cameraNode.camera?.fieldOfView ?? 50) * .pi / 360)
+        let tanH = tanV * aspect
+        let toCamera = (simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
+            * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))).inverse
+        let center = SIMD3<Float>(entry.info.x, -0.6, entry.info.z)
+        // o círculo dos bichos (ForestCritters) mais uma folga para as asas
+        let radius = entry.radius * 0.82 + 0.3
+        let points = (0..<32).map { i -> SIMD3<Float> in
+            let a = Float(i) / 32 * 2 * .pi
+            let p = SIMD3<Float>(entry.info.x + cos(a) * radius, 0.45, entry.info.z + sin(a) * radius)
+            return toCamera.act(p - center)
+        }
+        func fits(_ distance: Float) -> Bool {
+            points.allSatisfy { q in
+                let depth = distance - q.z
+                guard depth > 1 else { return false }
+                let x = q.x / (depth * tanH), y = q.y / (depth * tanV)
+                return abs(x) <= 0.94 && y >= -0.46 && y <= 0.72
+            }
+        }
+        var near: Float = 4, far: Float = 90
+        for _ in 0..<20 {
+            let middle = (near + far) / 2
+            if fits(middle) { far = middle } else { near = middle }
+        }
+        return far
+    }
+
     func makeView() -> SCNView {
         let view = SCNView(frame: .zero)
         view.scene = scene
@@ -150,6 +228,9 @@ final class ForestCoordinator: NSObject {
         view.accessibilityElementsHidden = true
         self.view = view
         buildWorld()
+        let stage = EloNetworkStage(scene: scene, view: view, pivot: pivot, cameraNode: cameraNode)
+        view.delegate = stage.drawer
+        self.stage = stage
         view.pointOfView = cameraNode
         applyRig(animated: false)
 
@@ -172,7 +253,7 @@ final class ForestCoordinator: NSObject {
         let cam = SCNCamera()
         cam.fieldOfView = 50
         cam.zNear = 0.1
-        cam.zFar = 220
+        cam.zFar = Self.farPlane
         cameraNode.camera = cam
         pivot.addChildNode(cameraNode)
         scene.rootNode.addChildNode(pivot)
@@ -236,9 +317,14 @@ final class ForestCoordinator: NSObject {
         addGrassAsync()
         scene.rootNode.addChildNode(Self.flowers())
         scene.rootNode.addChildNode(Self.bushes())
-        addFireflies()
+        scene.rootNode.addChildNode(critters.root)
         addInsects()
-        scene.rootNode.addChildNode(Self.mountains())
+        let mountains = ForestScenery.mountains()
+        mountainMaterial = mountains.geometry?.firstMaterial
+        scene.rootNode.addChildNode(mountains)
+        scene.rootNode.addChildNode(ForestScenery.clouds())
+        nightSky.isHidden = true
+        scene.rootNode.addChildNode(nightSky)
     }
 
     /// A grama tem dezenas de milhares de lâminas. A CONTA fica fora da thread principal (para
@@ -276,13 +362,90 @@ final class ForestCoordinator: NSObject {
                 grow.timingMode = .easeOut
                 entry.node.runAction(grow)
             }
+            for material in entry.windMaterials { material.setValue(NSNumber(value: wind), forKey: "windStrength") }
             trees[info.id] = entry
             changed = true
         }
         initialized = true
+        if changed { gatherCritters() }      // a árvore em foco pode ter mudado de formato ou sumido
         if changed, didFocus, focused == nil, nightID == nil {
             overview()
             applyRig(animated: true)
+        }
+    }
+
+    /// Céu, névoa, sol (ou lua) e vento conforme a hora e o tempo, como no Elo.
+    func setEnvironment(light: ForestLight, weather: ForestWeather?) {
+        let next = Environment(light: light, weather: weather)
+        guard next != environment else { return }
+        environment = next
+
+        let cloud = min(1, max(0, weather?.effectiveCloud ?? 0))
+        let day = light.daylight, twilight = light.twilight
+        let dawn = light.phase == .dawn, night = light.phase == .night
+
+        scene.background.contents = Self.skyImage(light: light, cloud: cloud)
+        scene.fogColor = UIColor(hex: 0x172E72)
+            .mixed(with: UIColor(hex: 0xE4F4DB), day)
+            .mixed(with: UIColor(hex: dawn ? 0xE6A7AA : 0xF29B68), twilight * 0.78)
+            .mixed(with: UIColor(hex: 0x65717C), cloud * 0.44)
+        scene.fogStartDistance = CGFloat(900 - day * 780 - cloud * (770 - day * 62.5))
+        scene.fogEndDistance = CGFloat(1400 - day * 1070 - cloud * (1110 - day * 950))
+
+        // de noite a luz é a da lua: azulada e mais fraca
+        let dim = night ? 0.55 : 1
+        dayAmbient = CGFloat((380 + day * 40 + twilight * 25) * (1 - cloud * 0.14) * dim)
+        daySun = CGFloat((1100 - day * 50 - twilight * 215) * (1 - cloud * 0.58) * dim)
+        ambient.light?.color = night ? UIColor(hex: 0xC2D3F2) : UIColor(hex: 0x8CADFF)
+            .mixed(with: UIColor(hex: 0xB8D1F2), day)
+            .mixed(with: UIColor(hex: dawn ? 0xBEA9DC : 0xC7A1C7), twilight * 0.65)
+        sun.light?.color = night ? UIColor(hex: 0xD6E2FF) : UIColor(hex: 0xB8D1FF)
+            .mixed(with: UIColor(hex: 0xFFE0B8), day)
+            .mixed(with: UIColor(hex: dawn ? 0xFFCAA8 : 0xFF9970), twilight)
+            .mixed(with: UIColor(hex: 0xC5CFDB), cloud * 0.62)
+        sun.position = SCNVector3(Float(48 - (dawn ? 96 * twilight : 0)), Float(22 + 58 * (1 - twilight)), 36)
+        sun.look(at: SCNVector3Zero)
+        if nightID == nil {
+            ambient.light?.intensity = dayAmbient
+            sun.light?.intensity = daySun
+        }
+
+        critters.setNight(night)
+        nightSky.isHidden = !night
+        // as montanhas têm a luz pintada: escurecem (azuladas) à noite, esquentam no fim do dia
+        mountainMaterial?.multiply.contents = UIColor(hex: 0x34506A)
+            .mixed(with: .white, day)
+            .mixed(with: UIColor(hex: dawn ? 0xF5D9BE : 0xF0C090), twilight * 0.5)
+            .mixed(with: UIColor(hex: 0x8C96A2), cloud * 0.45)
+        for insect in dayInsects { insect.isHidden = night }
+
+        wind = weather.map { Float($0.windStrength) } ?? 1
+        for material in trees.values.flatMap(\.windMaterials) {
+            material.setValue(NSNumber(value: wind), forKey: "windStrength")
+        }
+    }
+
+    private static func skyImage(light: ForestLight, cloud: Double) -> UIImage {
+        let day: [UInt32] = [0x2E86DE, 0x5BB0F0, 0xBFE4F8, 0x9CCB8F]
+        let night: [UInt32] = [0x070F2E, 0x0E1D52, 0x1D3A82, 0x172E72]
+        let twilight: [UInt32] = light.phase == .dawn
+            ? [0x294C94, 0x897EBD, 0xFFC0A7, 0xF5D7AC]
+            : [0x303A82, 0xAE648F, 0xFFA162, 0xF3BE8C]
+        let overcast: [UInt32] = [0x414F63, 0x667484, 0x9BA9B4, 0x899C96]
+        let colors = day.indices.map { index in
+            UIColor(hex: night[index])
+                .mixed(with: UIColor(hex: day[index]), light.daylight)
+                .mixed(with: UIColor(hex: twilight[index]), light.twilight * 0.92)
+                .mixed(with: UIColor(hex: overcast[index]), cloud * (0.22 + 0.53 * light.daylight))
+                .cgColor
+        }
+        let size = CGSize(width: 8, height: 256)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
+                                      locations: [0, 0.45, 0.72, 1])!
+            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
         }
     }
 
@@ -290,10 +453,18 @@ final class ForestCoordinator: NSObject {
         guard !didFocus || id != focused else { return }
         focused = id
         didFocus = true
+        gatherCritters()
         guard nightID == nil else { return }
         clearFallen()
         prepareDayPose()
         applyRig(animated: true)
+    }
+
+    private func gatherCritters() {
+        critters.calm = reduceMotion
+        critters.gather(at: focused.flatMap { trees[$0] }.map {
+            ForestCritters.Perch(center: SIMD3($0.info.x, 0, $0.info.z), radius: $0.radius)
+        })
     }
 
     private func prepareDayPose() {
@@ -303,14 +474,33 @@ final class ForestCoordinator: NSObject {
         }
         if let focused, let entry = trees[focused] {
             target = SCNVector3(entry.info.x, -0.6, entry.info.z)
-            distance = 17 + entry.radius
             pitch = -0.5
+            distance = max(17 + entry.radius, closestDistance(to: entry))
         } else {
             overview()
         }
     }
 
-    func setNight(_ id: PersistentIdentifier?, anchor: CGPoint, diameter: CGFloat, inFocus: Bool) {
+    func setNight(_ id: PersistentIdentifier?, anchor: CGPoint, diameter: CGFloat, inFocus: Bool,
+                  network: MemoryScene? = nil) {
+        if let id, let network, let entry = trees[id], let view, !view.bounds.isEmpty {
+            if nightID != id || !networkLit {
+                networkLit = true
+                restoreTreeMaterials()
+                clearFallen()
+                nightID = id
+                entry.node.childNode(withName: "ring", recursively: false)?.isHidden = true
+                entry.node.childNode(withName: "label", recursively: false)?.isHidden = true
+                setLighting(around: entry, network: true)
+            }
+            stage?.show(network, tree: entry.node, at: SIMD2(entry.info.x, entry.info.z), radius: entry.radius,
+                        top: entry.top, yaw: yaw, animated: !reduceMotion)
+            return
+        }
+        if id == nil {
+            networkLit = false
+            stage?.hide()
+        }
         let changed = nightID != id
         if changed {
             restoreTreeMaterials()
@@ -365,14 +555,15 @@ final class ForestCoordinator: NSObject {
         SCNTransaction.commit()
     }
 
-    private func setLighting(around entry: Entry?) {
+    private func setLighting(around entry: Entry?, network: Bool = false) {
         SCNTransaction.begin()
         SCNTransaction.animationDuration = reduceMotion ? 0 : 0.85
         SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         let isNight = entry != nil
-        ambient.light?.intensity = isNight ? 27 : 420
-        sun.light?.intensity = isNight ? 0 : 1050
-        treeLight.light?.intensity = isNight ? 1_360 : 0
+        // com a rede, a clareira fica clara o bastante para ler o gramado entre os ramos
+        ambient.light?.intensity = isNight ? (network ? 365 : 27) : dayAmbient
+        sun.light?.intensity = isNight ? (network ? 420 : 0) : daySun
+        treeLight.light?.intensity = isNight ? (network ? 450 : 1_360) : 0
         if let entry {
             treeLight.position = SCNVector3(entry.info.x + entry.radius * 0.35, entry.top + 3.5, entry.info.z)
             treeLight.light?.attenuationEndDistance = CGFloat(entry.radius * 1.5 + 3.5)
@@ -476,15 +667,20 @@ final class ForestCoordinator: NSObject {
         yaw -= Float(t.x) * 0.008
         pitch = min(max(pitch - Float(t.y) * 0.005, -1.15), -0.08)
         // deitar a câmera a empurra para trás no chão: encolhe o afastamento se precisar
-        if focused == nil { distance = min(distance, maxDistance()) }
+        if let entry = focused.flatMap({ trees[$0] }) {
+            distance = max(distance, closestDistance(to: entry))     // girar não pode cortar o círculo
+        } else {
+            distance = min(distance, maxDistance())
+        }
         applyRig(animated: false)
     }
 
     @objc private func pinch(_ g: UIPinchGestureRecognizer) {
         guard nightID == nil else { return }
         if g.state == .began { pinchStart = distance }
-        let lo: Float = focused == nil ? 9 : 6
-        let hi: Float = focused == nil ? maxDistance() : 26
+        let entry = focused.flatMap { trees[$0] }
+        let lo: Float = entry.map { closestDistance(to: $0) } ?? 18
+        let hi: Float = max(lo, entry == nil ? maxDistance() : 26)
         distance = min(max(pinchStart / Float(max(g.scale, 0.05)), lo), hi)
         applyRig(animated: false)
     }
@@ -515,9 +711,10 @@ final class ForestCoordinator: NSObject {
             m.setValue(NSNumber(value: 4.5), forKey: "windStrength")
         }
         let mats = e.windMaterials
+        let rest = wind
         let calm = SCNAction.customAction(duration: 2.5) { _, t in
             let k = Float(t / 2.5)
-            let w = 4.5 + (1 - 4.5) * (k * k * (3 - 2 * k))
+            let w = 4.5 + (rest - 4.5) * (k * k * (3 - 2 * k))
             for m in mats { m.setValue(NSNumber(value: w), forKey: "windStrength") }
         }
         if !reduceMotion { e.node.runAction(calm, forKey: "gust") }
@@ -629,7 +826,7 @@ final class ForestCoordinator: NSObject {
                 let dx = CGFloat.random(in: -Double(span)...Double(span))
                 let dz = CGFloat.random(in: -Double(span)...Double(span))
                 let dy = CGFloat.random(in: -0.5...0.5)
-                let mv = SCNAction.moveBy(x: dx, y: dy, z: dz, duration: Double.random(in: 2.2...4.5))
+                let mv = SCNAction.moveBy(x: dx, y: dy, z: dz, duration: Double.random(in: 5...9))
                 mv.timingMode = .easeInEaseOut
                 steps.append(.group([mv, .rotateTo(x: 0, y: CGFloat(atan2(dx, dz)), z: 0, duration: 0.8, usesShortestUnitArc: true)]))
             }
@@ -661,8 +858,8 @@ final class ForestCoordinator: NSObject {
                     wing.position = SCNVector3(side * 0.08, 0, 0)
                     wing.eulerAngles.x = -.pi / 2
                     pivot.addChildNode(wing)
-                    let up = SCNAction.rotateTo(x: 0, y: 0, z: CGFloat(side) * 0.9, duration: 0.11)
-                    let down = SCNAction.rotateTo(x: 0, y: 0, z: CGFloat(-side) * 0.5, duration: 0.11)
+                    let up = SCNAction.rotateTo(x: 0, y: 0, z: CGFloat(side) * 0.9, duration: 0.18)
+                    let down = SCNAction.rotateTo(x: 0, y: 0, z: CGFloat(-side) * 0.5, duration: 0.18)
                     pivot.runAction(.repeatForever(.sequence([up, down])))
                     flyer.addChildNode(pivot)
                 }
@@ -696,160 +893,9 @@ final class ForestCoordinator: NSObject {
             }
             path(root, span: butterfly ? 5 : 3, hMin: 0.5, hMax: 2.5)
             scene.rootNode.addChildNode(root)
+            root.isHidden = environment?.light.phase == .night
+            dayInsects.append(root)
         }
-    }
-
-    private func addFireflies() {
-        let geo = SCNSphere(radius: 0.06)
-        let m = SCNMaterial()
-        m.lightingModel = .constant
-        m.diffuse.contents = UIColor(red: 0.85, green: 1, blue: 0.55, alpha: 1)
-        geo.materials = [m]
-        for _ in 0..<10 {
-            let n = SCNNode(geometry: geo)
-            n.castsShadow = false
-            let a = Float.random(in: 0..<(2 * .pi))
-            let r = Float.random(in: 2...28)
-            n.position = SCNVector3(cos(a) * r, Float.random(in: 0.4...3.5), sin(a) * r)
-            var steps: [SCNAction] = []
-            for _ in 0..<4 {
-                let mv = SCNAction.moveBy(x: CGFloat.random(in: -1.2...1.2), y: CGFloat.random(in: -0.4...0.4),
-                                          z: CGFloat.random(in: -1.2...1.2), duration: Double.random(in: 2...4))
-                mv.timingMode = .easeInEaseOut
-                steps.append(mv)
-                steps.append(mv.reversed())
-            }
-            n.runAction(.repeatForever(.sequence(steps)))
-            let blink = SCNAction.sequence([.fadeOpacity(to: 0.15, duration: Double.random(in: 0.8...1.8)),
-                                            .fadeOpacity(to: 1, duration: Double.random(in: 0.8...1.8))])
-            n.runAction(.repeatForever(blink))
-            scene.rootNode.addChildNode(n)
-        }
-    }
-
-    /// Muralha de montanhas fechando a clareira. São dois anéis FECHADOS (uma crista contínua
-    /// dando a volta inteira), não cones soltos: assim não há fresta nenhuma por onde ver o que
-    /// existe atrás — do lado de fora não tem mais nada.
-    private static func mountains() -> SCNNode {
-        let parent = SCNNode()
-        let mat = SCNMaterial()
-        mat.lightingModel = .lambert
-        mat.diffuse.contents = UIColor.white        // a cor vem dos vértices
-        mat.blendMode = .replace                    // opaca, nunca mistura com o que está atrás
-        mat.transparency = 1
-        mat.writesToDepthBuffer = true
-        mat.readsFromDepthBuffer = true
-        mat.isDoubleSided = true                    // nenhuma face some por estar virada ao contrário
-
-        // (pé de dentro, crista, pé de fora, altura, onde começa a neve, rocha)
-        let rings: [(inner: Float, crest: Float, outer: Float, h: ClosedRange<Float>, snow: Float, rock: SIMD3<Float>)] = [
-            (36, 50, 66, 16...34, 0.82, SIMD3(0.34, 0.39, 0.47)),
-            (70, 88, 114, 30...56, 0.68, SIMD3(0.32, 0.37, 0.47)),
-        ]
-        for r in rings {
-            let g = ridgeGeometry(inner: r.inner, crest: r.crest, outer: r.outer,
-                                  height: r.h, snowLine: r.snow, rock: r.rock)
-            g.materials = [mat]
-            let n = SCNNode(geometry: g)
-            n.castsShadow = false
-            n.position = SCNVector3(0, -1.5, 0)
-            parent.addChildNode(n)
-        }
-        let flat = parent.flattenedClone()
-        flat.castsShadow = false
-        return flat
-    }
-
-    /// Anel de montanhas: a altura e os raios mudam com o ângulo, formando picos e gargantas
-    /// ligados entre si. Faces planas (normal por triângulo) dão o aspecto de rocha quebrada.
-    private static func ridgeGeometry(inner: Float, crest: Float, outer: Float,
-                                      height: ClosedRange<Float>, snowLine: Float,
-                                      rock: SIMD3<Float>) -> SCNGeometry {
-        let N = 150, M = 9
-        let crestAt: Float = 0.42          // onde fica a crista, no caminho do pé de dentro ao de fora
-        // frequências inteiras: a volta fecha sem emenda
-        let f1 = Float(Int.random(in: 4...6)), f2 = Float(Int.random(in: 9...12)), f3 = Float(Int.random(in: 19...25))
-        let p1 = Float.random(in: 0..<(2 * .pi)), p2 = Float.random(in: 0..<(2 * .pi)), p3 = Float.random(in: 0..<(2 * .pi))
-        func wave(_ a: Float, _ f: Float, _ p: Float) -> Float { 0.5 + 0.5 * sin(a * f + p) }
-
-        func peak(_ a: Float) -> Float {
-            let v = pow(wave(a, f1, p1), 1.9) * 0.60 + pow(wave(a, f2, p2), 1.3) * 0.28 + wave(a, f3, p3) * 0.12
-            return height.lowerBound + (height.upperBound - height.lowerBound) * v
-        }
-        func radii(_ a: Float) -> (Float, Float, Float) {
-            (inner + 2.0 * sin(a * f2 + p2),
-             crest + 3.0 * sin(a * f1 + p3) + 1.2 * sin(a * f3 + p1),
-             outer + 4.0 * sin(a * f1 + p2))
-        }
-        func step01(_ x: Float) -> Float { let t = max(0, min(1, x)); return t * t * (3 - 2 * t) }
-
-        func point(_ i: Int, _ j: Int) -> (p: SIMD3<Float>, t: Float, a: Float) {
-            let a = Float(i % N) / Float(N) * 2 * .pi
-            let u = Float(j) / Float(M)
-            let (ri, rc, ro) = radii(a)
-            let h = peak(a)
-            let r: Float, t: Float
-            if u <= crestAt {
-                let k = u / crestAt
-                r = ri + (rc - ri) * k
-                t = pow(k, 1.25)
-            } else {
-                let k = (u - crestAt) / (1 - crestAt)
-                r = rc + (ro - rc) * k
-                t = pow(1 - k, 1.25)
-            }
-            // sulcos descendo a encosta
-            let gully = (sin(a * f3 + p1) * 0.7 + sin(a * f2 * 2 + p2) * 0.4) * (1 - t) * t * 4
-            let y = h * t + gully
-            return (SIMD3(cos(a) * r, max(y, 0), sin(a) * r), min(t, 1), a)
-        }
-
-        func color(_ t: Float, _ a: Float) -> SIMD3<Float> {
-            var c = rock * (0.62 + 0.42 * t)
-            c *= 0.76 + 0.46 * wave(a, f3, p3)                 // crista clara, sulco escuro
-            if t < 0.22 {                                       // mata só no pé da montanha
-                let k = step01((0.22 - t) / 0.22)
-                c += (SIMD3<Float>(0.20, 0.37, 0.17) - c) * (0.75 * k)
-            }
-            let line = snowLine + 0.08 * sin(a * f2 + p3)
-            if t > line {
-                let k = step01((t - line) / 0.1)
-                c += (SIMD3<Float>(0.82, 0.86, 0.92) - c) * k
-            }
-            return SIMD3(min(c.x, 1), min(c.y, 1), min(c.z, 1))
-        }
-
-        // Direção do sol da cena. Pintar cada face conforme ela pega o sol dá o contraste que
-        // faz a montanha ler como rocha; só com a luz da cena ela fica uma chapa lisa.
-        let sun = simd_normalize(SIMD3<Float>(0.48, 0.80, 0.36))
-
-        var pos: [SCNVector3] = [], nrm: [SCNVector3] = [], col: [SIMD4<Float>] = [], idx: [UInt32] = []
-        pos.reserveCapacity(N * M * 6)
-        func face(_ v: [(p: SIMD3<Float>, t: Float, a: Float)]) {
-            var n = simd_normalize(simd_cross(v[1].p - v[0].p, v[2].p - v[0].p))
-            if n.y < 0 { n = -n }          // encosta sempre virada para cima
-            let shade = 0.42 + 0.62 * max(0, simd_dot(n, sun))
-            for x in v {
-                idx.append(UInt32(pos.count))
-                pos.append(SCNVector3(x.p.x, x.p.y, x.p.z))
-                nrm.append(SCNVector3(n.x, n.y, n.z))
-                let c = color(x.t, x.a) * shade
-                col.append(SIMD4(min(c.x, 1), min(c.y, 1), min(c.z, 1), 1))
-            }
-        }
-        for j in 0..<M {
-            for i in 0..<N {
-                let a0 = point(i, j), a1 = point(i + 1, j)
-                let b0 = point(i, j + 1), b1 = point(i + 1, j + 1)
-                face([a0, a1, b1])
-                face([a0, b1, b0])
-            }
-        }
-        return SCNGeometry(sources: [
-            SCNGeometrySource(vertices: pos),
-            SCNGeometrySource(normals: nrm),
-            LeafMesh.colorSource(col),
-        ], elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
     }
 
     /// Arbustos espalhados pela clareira inteira, longe das árvores. Todos numa malha só.

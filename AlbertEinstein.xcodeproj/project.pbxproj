@@ -258,6 +258,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Sua localização aproximada ajusta a luz e o tempo da floresta.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Use o microfone para que o seu sopro mova as partículas da rede.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para trazer fotos da sua Galeria para as árvores. Tudo fica no seu iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -291,6 +293,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Sua localização aproximada ajusta a luz e o tempo da floresta.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Use o microfone para que o seu sopro mova as partículas da rede.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para trazer fotos da sua Galeria para as árvores. Tudo fica no seu iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

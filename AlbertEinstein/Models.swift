@@ -8,6 +8,9 @@ final class Tree {
     var name: String
     var createdAt: Date
     var species: String = "ipe"
+    /// Formato e cor escolhidos na floresta. Vazios em árvores antigas: valem os da espécie.
+    var shape: String?
+    var colorHex: Int?
     /// Ordered UUIDs: naming and planting are separate, and appending preserves existing lanes.
     var plantedPersonIDs: [String] = []
     var didPrepareAlbums: Bool = false

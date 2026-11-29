@@ -4,9 +4,17 @@ Protótipo iOS do Challenge 4. A floresta reúne árvores e redes de fotos. Cada
 
 ## Rodar no Xcode
 
-1. Abra `AlbertEinstein.xcodeproj` com um Xcode que inclua o SDK do iOS 27.
-2. Selecione o esquema **Fusão no iPhone** e um aparelho ou simulador com iOS 26 ou posterior.
-3. Para usar um aparelho, selecione sua equipe em **Signing & Capabilities**. Escolha um Bundle Identifier próprio se o atual estiver reservado.
+1. Baixe o branch **`codex/rede-elo`**.
+2. Para a análise de fotos reais, coloque o modelo em `AlbertEinstein/AdaFace_IR18.mlpackage` (ele não vai pelo Git; veja abaixo).
+3. Abra `AlbertEinstein.xcodeproj` com um Xcode que inclua o SDK do iOS 27.
+4. Selecione o esquema **Fusão no iPhone** e um aparelho ou simulador com iOS 26 ou posterior. Numa instalação nova, o esquema `AlbertEinstein` abre a versão anterior do app.
+5. Para usar um aparelho, selecione sua equipe em **Signing & Capabilities**. Escolha um Bundle Identifier próprio se o atual estiver reservado.
+
+O que esperar:
+
+- A floresta começa vazia: árvores, redes, fotos e nomes ficam em cada aparelho e não vão pelo Git.
+- O app pede acesso às fotos e ao microfone (o sopro move a rede) e, se a opção for ligada em Ajustes, à localização.
+- A rede e a floresta do Elo só existem na configuração **Debug**. Pelo botão Run o app compila sem otimização e roda mais lento.
 
 Para experimentar a interface com dados fictícios no simulador, adicione os argumentos `-demoAlbumNaming YES` e `-demoAlbumCrowd YES` em **Edit Scheme → Run → Arguments**. Deixe de fora `-demoAlbumCrowd YES` para ver a revisão de rostos com pendências. As imagens neste modo usam placeholders.
 

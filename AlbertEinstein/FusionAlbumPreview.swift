@@ -12,6 +12,8 @@ struct FusionAlbumPreview: View {
     var focusChanged: (Bool) -> Void = { _ in }
     var presentationChanged: (Bool) -> Void = { _ in }
     var hubChanged: ((AlbumNetworkHub) -> Void)?
+    /// Na floresta a rede é a do Elo: desenhada no chão, em volta da árvore.
+    var elo: FocusController? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -64,9 +66,25 @@ struct FusionAlbumPreview: View {
         let inFocus = showingConnections && !focusedPhotos.isEmpty
         let request = AnalysisRequest(ids: photos.map(\.localIdentifier), retry: analysisRetry)
 
+        let data = focusData(photos)
+
+        ZStack {
+        if let elo, !showingLibrary {
+            EloNodesLayer(focus: elo) { id in
+                let result = elo.viewerPhotoIDs(opening: id)?.compactMap { shownID in
+                    photos.first { $0.localIdentifier == shownID }
+                } ?? photos
+                if let photo = result.first(where: { $0.localIdentifier == id }) { open(photo, in: result) }
+            }
+            .ignoresSafeArea()
+        }
         VStack(spacing: 0) {
-            header(canSearch: !inFocus && !graph.photoIDsByPerson.isEmpty)
-            if showingLibrary {
+            header(canSearch: elo == nil && !inFocus && !graph.photoIDsByPerson.isEmpty)
+            if let elo, !showingLibrary {
+                Spacer(minLength: 0)
+                    .allowsHitTesting(false)
+                eloControls(elo)
+            } else if showingLibrary {
                 library(photos)
             } else {
                 FusionNetworkPreview(
@@ -96,9 +114,12 @@ struct FusionAlbumPreview: View {
                 .padding(.bottom, 10)
             }
         }
-        .background {
-            if inFocus || showingLibrary || !showsForest { BotanicalPaper().ignoresSafeArea() }
         }
+        .background {
+            if showingLibrary || !showsForest || (inFocus && elo == nil) { BotanicalPaper().ignoresSafeArea() }
+        }
+        .onChange(of: data, initial: true) { elo?.show(data) }
+        .onChange(of: focusFaces(photos), initial: true) { _, faces in elo?.faces = faces }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $panel, onDismiss: playPendingGrowth) { route in
             if route == .search {
@@ -132,7 +153,9 @@ struct FusionAlbumPreview: View {
             if focusedPhotos.isEmpty { showingConnections = false }
         }
         .onChange(of: selected, initial: true) { focusChanged(!selected.isEmpty) }
-        .onChange(of: obscured || inFocus || showingLibrary, initial: true) { _, inactive in presentationChanged(inactive) }
+        .onChange(of: obscured || (inFocus && elo == nil) || showingLibrary, initial: true) { _, inactive in
+            presentationChanged(inactive)
+        }
         .task(id: incompatibleTap) {
             guard incompatibleTap != nil else { return }
             try? await Task.sleep(for: .seconds(2.7))
@@ -191,6 +214,73 @@ struct FusionAlbumPreview: View {
                 .padding(.bottom, 5)
             }
         }
+    }
+
+    /// Como na rede anterior: o maior rosto de cada pessoa entre as fotos desta rede.
+    private func focusFaces(_ photos: [Photo]) -> [String: FocusFace] {
+        guard elo != nil else { return [:] }
+        let faces = photos.flatMap(\.faces).filter { !$0.isDeleted && $0.person != nil && $0.photo != nil }
+        return Dictionary(grouping: faces) { $0.person?.id.uuidString ?? "" }.compactMapValues { group in
+            group.max { $0.width * $0.height < $1.width * $1.height }.flatMap { face in
+                face.photo.map { FocusFace(photoID: $0.localIdentifier, box: face.box) }
+            }
+        }
+    }
+
+    /// Quem aparece em cada foto vem dos rostos nomeados; foto sem ninguém nomeado fica fora da rede.
+    private func focusData(_ photos: [Photo]) -> FocusData {
+        guard elo != nil else { return FocusData() }
+        var names: [String: String] = [:]
+        var counts: [String: Int] = [:]
+        let members: [(id: String, people: [String])] = photos.compactMap { photo in
+            var ids: [String] = []
+            for person in photo.faces.filter({ !$0.isDeleted }).compactMap(\.person) {
+                let id = person.id.uuidString
+                guard !ids.contains(id) else { continue }
+                ids.append(id)
+                names[id] = person.isOwner ? String(localized: "Eu") : person.name
+                counts[id, default: 0] += 1
+            }
+            return ids.isEmpty ? nil : (photo.localIdentifier, ids.sorted())
+        }
+        let saved = album.personOrder.filter { names[$0] != nil }
+        let order = (saved + names.keys.filter { !saved.contains($0) }.sorted()).prefix(FocusPeople.maxPeople)
+        let kept = Set(order)
+        return FocusData(
+            people: order.enumerated().map { index, id in
+                FocusPerson(id: id, name: names[id] ?? "", colorHex: FocusPeople.palette[index % FocusPeople.palette.count],
+                            weight: counts[id] ?? 0)
+            },
+            photos: members.compactMap { member in
+                let ids = member.people.filter(kept.contains)
+                return ids.isEmpty ? nil : FocusPhoto(id: member.id, people: ids)
+            })
+    }
+
+    private func eloControls(_ focus: FocusController) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if focus.phase == .results {
+                FocusResultsBar(focus: focus)
+            } else {
+                if focus.people.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(album.photos.isEmpty ? "Junte as primeiras fotos" : "Ninguém nomeado ainda").font(.headline)
+                        Text("As pessoas nomeadas aparecem nos ramos da árvore.")
+                            .font(.subheadline).foregroundStyle(Elo.cream.opacity(0.74))
+                    }
+                    .foregroundStyle(Elo.cream)
+                } else {
+                    FocusChoosePanel(focus: focus) { id in renameTarget = people.first { $0.id.uuidString == id } }
+                }
+                controls(photoCount: 0)
+                analysisStatus
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .eloFloor()
+        .animation(.snappy, value: focus.phase)
     }
 
     private var selectionNames: String {

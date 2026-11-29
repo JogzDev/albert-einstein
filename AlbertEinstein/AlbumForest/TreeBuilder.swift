@@ -141,7 +141,7 @@ struct TubeMesh {
 
     var isEmpty: Bool { idx.isEmpty }
 
-    mutating func addTube(points: [SIMD3<Float>], radii: [Float], sides: Int = 7, lobes: Float = 0) {
+    mutating func addTube(points: [SIMD3<Float>], radii: [Float], sides: Int = 7, lobes: Float = 0, folds: Float = 0) {
         guard points.count >= 2, points.count == radii.count else { return }
         var pts = points
         var rad = radii
@@ -180,8 +180,15 @@ struct TubeMesh {
                     r *= 1 + 0.035 * sin(a * 7 + along * 0.9) + 0.025 * sin(a * 12 - along * 1.4)
                 }
                 if lobes > 0 {
-                    // raízes aparentes: saliências que somem logo acima do chão
-                    r *= 1 + lobes * exp(-along * 1.8) * pow(max(0, sin(a * 4 + lobePhase)), 2)
+                    // raízes aparentes: muitas saliências pequenas e desiguais, que somem logo acima do
+                    // chão (com quatro iguais a base desenhava um quadrado)
+                    let roots = 0.6 * pow(max(0, sin(a * 7 + lobePhase)), 2)
+                        + 0.4 * pow(max(0, sin(a * 11 + lobePhase * 2.3)), 2)
+                    r *= 1 + lobes * 0.6 * exp(-along * 2.2) * roots
+                }
+                if folds > 0 {
+                    // gomos verticais largos e irregulares (baobá)
+                    r *= 1 + folds * (0.6 * sin(a * 5 + lobePhase) + 0.4 * sin(a * 9 - lobePhase * 1.7 + along * 0.5))
                 }
                 pos.append(pts[i] + d * r)
                 nrm.append(d)
@@ -620,6 +627,30 @@ enum TreeBuilder {
         }
     }
 
+    /// Tronco de garrafa: pé firme, barriga no terço de baixo e um pescoço antes dos galhos.
+    private static func baobabProfile(_ t: Float) -> Float {
+        let profile: [(Float, Float)] = [(0, 1.32), (0.07, 1.12), (0.18, 1.07), (0.36, 1.14),
+                                         (0.58, 0.98), (0.78, 0.74), (0.92, 0.62), (1, 0.6)]
+        guard let i = profile.firstIndex(where: { $0.0 >= t }), i > 0 else { return profile[0].1 }
+        let a = profile[i - 1], b = profile[i]
+        let k = (t - a.0) / (b.0 - a.0)
+        return a.1 + (b.1 - a.1) * k * k * (3 - 2 * k)
+    }
+
+    /// Folhas escuras no meio de cada tufo: dão o volume que antes vinha de uma esfera sólida, que
+    /// aparecia por entre as folhas.
+    private static func fillCore(_ mesh: inout LeafMesh, center: SIMD3<Float>, radii: SIMD3<Float>,
+                                 base: SIMD4<Float>, size: Float) {
+        let count = min(Int(40 + 45 * radii.x * radii.y), 110)
+        for _ in 0..<count {
+            let d = randomDir()
+            let p = center + d * radii * Float.random(in: 0.05...0.6)
+            mesh.addLeaf(at: p, normal: randomDir(), hint: SIMD3(d.x * 0.4, -0.3, d.z * 0.4),
+                         width: size * Float.random(in: 0.65...0.85), length: size * Float.random(in: 0.9...1.2),
+                         color: leafColor(base, up: d.y * 0.5, shade: 0))
+        }
+    }
+
     // MARK: Árvore
 
     static func build(_ info: ForestTreeInfo) -> Built {
@@ -630,7 +661,6 @@ enum TreeBuilder {
 
         let color = UIColor(hex: info.colorHex)
         var base = rgba(color)
-        let coreColor = color.mixed(with: .black, 0.68)
         let bark = barkMaterial()
         let canopy = SCNNode()
         canopy.name = "canopy"
@@ -642,6 +672,7 @@ enum TreeBuilder {
         var crown = Crown()
         var reach: Float = 0.3
         var isPine = false
+        let isBaobab = info.shape == .baobab
 
         switch info.shape {
         case .round:
@@ -660,8 +691,8 @@ enum TreeBuilder {
             crown.clump = SIMD3(0.62, 1.05, 0.62); crown.clumpLeaves = 170; crown.leafSize = 0.4
             reach = 0.18
         case .baobab:
-            trunkH = 2.8; trunkR = 0.8; lean = 0.12; taper = 0.72
-            crown.limbs = 6; crown.limbLength = 1.9; crown.limbTilt = 0.95...1.3; crown.limbRadius = 0.2
+            trunkH = 2.8; trunkR = 0.72; lean = 0.12; taper = 0.72
+            crown.limbs = 6; crown.limbLength = 1.9; crown.limbTilt = 0.7...1.2; crown.limbRadius = 0.3
             crown.depth = 1; crown.childCount = 2; crown.childScale = 0.7; crown.childSpread = 0.6
             crown.side = 0; crown.up = 0.05
             crown.clump = SIMD3(1.25, 0.6, 1.25); crown.clumpLeaves = 210; crown.leafSize = 0.5
@@ -673,6 +704,14 @@ enum TreeBuilder {
             crown.clump = SIMD3(0.95, 0.6, 0.95); crown.clumpLeaves = 120; crown.leafSize = 0.42
             crown.strands = 3
             reach = 0.45
+        case .acacia:
+            // tronco alto e fino com copa larga e achatada, como um guarda-chuva
+            trunkH = 3.0; trunkR = 0.2; lean = 0.3; taper = 0.7
+            crown.limbs = 5; crown.limbLength = 2.3; crown.limbTilt = 0.3...0.55; crown.limbRadius = 0.1
+            crown.depth = 1; crown.childCount = 3; crown.childScale = 0.75; crown.childSpread = 0.8
+            crown.side = 0; crown.up = 0.02
+            crown.clump = SIMD3(1.5, 0.32, 1.5); crown.clumpLeaves = 200; crown.leafSize = 0.4
+            reach = 0.35
         }
 
         // tronco: curvo, afinando para cima, com a base alargada (raízes)
@@ -686,11 +725,16 @@ enum TreeBuilder {
             let t = Float(i) / Float(segs)
             let wob = sin(t * .pi * 1.6 + phase) * 0.08 * lean
             tPts.append(SIMD3(lDir.x * (lean * t * t + wob), trunkH * t, lDir.y * (lean * t * t + wob)))
-            tRad.append(trunkR * (1 - (1 - taper) * t) + trunkR * 0.95 * exp(-t * 11))
+            tRad.append(isBaobab ? trunkR * baobabProfile(t)
+                        : trunkR * (1 - (1 - taper) * t) + trunkR * 0.6 * exp(-t * 11))
         }
         var trunkMesh = TubeMesh()
-        trunkMesh.addTube(points: tPts, radii: tRad, sides: 18, lobes: 0.4)
-        let trunkNode = SCNNode(geometry: trunkMesh.geometry(material: bark))
+        trunkMesh.addTube(points: tPts, radii: tRad, sides: 28, lobes: isBaobab ? 0.25 : 0.4,
+                          folds: isBaobab ? 0.07 : 0)
+        // a casca do baobá é quase lisa
+        let trunkBark = isBaobab ? barkMaterial() : bark
+        if isBaobab { trunkBark.normal.intensity = 0.35 }
+        let trunkNode = SCNNode(geometry: trunkMesh.geometry(material: trunkBark))
         root.addChildNode(trunkNode)
 
         let topPt = tPts[segs]
@@ -704,19 +748,9 @@ enum TreeBuilder {
             gen.limbs(trunkDir: trunkTan, topRadius: tRad[segs])
         }
 
-        // miolo escuro de cada tufo: dá volume sem fechar a copa (ficam frestas entre os tufos)
-        let coreMat = solid(coreColor)
-        let cores = SCNNode()
         for cl in gen.clumps {
-            let sp = SCNSphere(radius: 1)
-            sp.segmentCount = 10
-            sp.materials = [coreMat]
-            let n = SCNNode(geometry: sp)
-            n.position = SCNVector3(cl.center.x, cl.center.y, cl.center.z)
-            n.scale = SCNVector3(cl.radii.x * 0.5, cl.radii.y * 0.5, cl.radii.z * 0.5)
-            cores.addChildNode(n)
+            fillCore(&gen.leaves, center: cl.center, radii: cl.radii, base: base, size: crown.leafSize)
         }
-        if !gen.clumps.isEmpty { canopy.addChildNode(cores.flattenedClone()) }
 
         if !gen.wood.isEmpty { canopy.addChildNode(SCNNode(geometry: gen.wood.geometry(material: bark))) }
 

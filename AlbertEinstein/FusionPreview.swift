@@ -1,4 +1,5 @@
 #if DEBUG
+import Combine
 import PhotosUI
 import SwiftData
 import SwiftUI
@@ -44,6 +45,62 @@ struct FusionPreview: View {
     @State private var demoAlbum: Album?
     @State private var couldNotPrepare = false
     @State private var airPlay = AirPlayPresentation()
+    @State private var focus = FocusController()
+    // floresta: hora, tempo e som
+    @AppStorage(AppSettings.appearanceKey) private var appearance = "clock"
+    @AppStorage(AppSettings.useLocalWeatherKey) private var useLocalWeather = false
+    @AppStorage(AppSettings.weatherEffectsKey) private var weatherEffects = false
+    @AppStorage(AppSettings.soundKey) private var soundOn = true
+    @AppStorage(AppSettings.ambienceVolumeKey) private var ambienceVolume = AppSettings.defaultAmbienceVolume
+    @AppStorage(AppSettings.effectsVolumeKey) private var effectsVolume = AppSettings.defaultEffectsVolume
+    @State private var clockNow = Date()
+    @State private var location = ForestLocation()
+    @State private var report: ForestWeather?
+    @State private var reportPlace: ForestPlace?
+    @AppStorage(AppSettings.motionReactiveKey) private var motionReactive = true
+    @State private var listening = false
+    // telas abertas pelos botões
+    @State private var panel: Panel?
+    @State private var renaming: Album?
+    @State private var renameText = ""
+    @State private var deletingAlbum: Album?
+    @State private var forestFull = false
+    private static let maxTrees = 10
+
+    private enum Panel: Identifiable {
+        case people, treePeople(Tree), settings, editTree(Tree)
+
+        var id: String {
+            switch self {
+            case .people: "people"
+            case .treePeople: "treePeople"
+            case .settings: "settings"
+            case .editTree: "editTree"
+            }
+        }
+    }
+
+    private var light: ForestLight {
+        switch appearance {
+        case "night": return .night
+        case "light": return .day
+        case "system":
+            let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen
+            return screen?.traitCollection.userInterfaceStyle == .dark ? .night : .day
+        default: return .solar(at: clockNow, place: location.place)
+        }
+    }
+
+    private var weather: ForestWeather? {
+        guard weatherEffects, reportPlace == location.place, let report,
+              abs(clockNow.timeIntervalSince(report.fetchedAt)) < 45 * 60 else { return nil }
+        return report
+    }
+
+    private struct WeatherRefresh: Equatable {
+        let active: Bool
+        let place: ForestPlace
+    }
 
     var body: some View {
         Group {
@@ -82,6 +139,28 @@ struct FusionPreview: View {
         .onChange(of: phase, initial: true) {
             if phase == .active { GalleryHunt.shared.activate() }
             if phase == .background { GalleryHunt.shared.suspend() }
+            if phase == .active {
+                clockNow = Date()
+                location.update(useLocation: useLocalWeather)
+                SoundScape.shared.resume()
+            } else if phase == .background {
+                SoundScape.shared.pause()
+            }
+            updateSensors()
+        }
+        .onChange(of: openedAlbum?.persistentModelID) { updateSensors() }
+        .onChange(of: airPlay.isOpen) { updateSensors() }
+        .onChange(of: motionReactive) { updateSensors() }
+        .onChange(of: soundOn, initial: true) { SoundScape.shared.configure(enabled: soundOn) }
+        .onChange(of: ambienceVolume, initial: true) { SoundScape.shared.setAmbienceVolume(ambienceVolume) }
+        .onChange(of: effectsVolume, initial: true) { SoundScape.shared.setEffectsVolume(effectsVolume) }
+        .onChange(of: light.phase, initial: true) { SoundScape.shared.setNight(light.phase == .night) }
+        .onChange(of: useLocalWeather) { location.update(useLocation: useLocalWeather) }
+        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { clockNow = $0 }
+        .task(id: WeatherRefresh(active: phase == .active && weatherEffects, place: location.place)) {
+            // desligado: nem consulta o tempo
+            guard phase == .active, weatherEffects, !standaloneDemo else { return }
+            await refreshWeather(for: location.place)
         }
         .onReceive(NotificationCenter.default.publisher(for: .fusionDeviceDidShake)) { _ in shake() }
         .alert("Não foi possível preparar suas redes.", isPresented: $couldNotPrepare) { Button("OK") {} }
@@ -108,17 +187,28 @@ struct FusionPreview: View {
                     selectedID: selectedTree?.persistentModelID, drop: drop,
                     nightID: openedAlbum?.tree?.persistentModelID, hubInWindow: hub.position,
                     hubDiameter: hub.diameter, isInFocus: forestInFocus,
-                    animates: phase == .active && !planting && !creating && !albumObscured && fallenPhoto == nil,
+                    network: openedAlbum == nil ? nil : focus.scene,
+                    light: light, weather: weather,
+                    animates: phase == .active && !planting && !creating && panel == nil && !albumObscured && fallenPhoto == nil,
                     onSelect: { id in select(trees.first { $0.persistentModelID == id }) },
                     onOpenPhoto: { fallenPhoto = $0 }
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(openedAlbum == nil)
+                if openedAlbum == nil, let weather {
+                    Group {
+                        if weather.precipitation != .none { ForestPrecipitation(weather: weather) }
+                        if weather.thunder { ForestLightning(reduceMotion: reduceMotion) }
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
                 if let openedAlbum {
                     FusionAlbumPreview(
                         album: openedAlbum, showsForest: true, closeAlbum: closeAlbum,
                         focusChanged: { forestInFocus = $0 }, presentationChanged: { albumObscured = $0 },
-                        hubChanged: { albumHub = $0 }
+                        hubChanged: { albumHub = $0 }, elo: focus
                     )
                     .id(openedAlbum.persistentModelID)
                     .transition(.opacity)
@@ -128,15 +218,46 @@ struct FusionPreview: View {
             }
         }
         .background(Color.black.ignoresSafeArea())
+        .onChange(of: weather?.precipitation == .rain || weather?.precipitation == .hail, initial: true) { _, raining in
+            SoundScape.shared.setRain(raining ? Float(0.35 + 0.65 * (weather?.intensity ?? 0.5)) : 0)
+        }
         .sheet(isPresented: $planting) {
-            PlantTreeSheet(archive: archive) { name, species in
-                let tree = Tree(name: name, species: species.rawValue)
-                tree.didPrepareAlbums = true
-                context.insert(tree)
-                context.processPendingChanges()
-                context.undoManager?.setActionName(String(localized: "Plantar"))
-                select(tree)
+            ForestTreeEditor { name, hex, shape, date in plant(name, hex: hex, shape: shape, date: date) }
+        }
+        .sheet(item: $panel) { panel in
+            switch panel {
+            case .people: ForestPeopleSheet()
+            case .treePeople(let tree): PeopleSection(tree: tree)
+            case .settings: ForestSettingsSheet(locationMessage: location.message)
+            case .editTree(let tree):
+                ForestTreeEditor(editing: tree, onDelete: { delete(tree) }) { name, hex, shape, _ in
+                    tree.name = name
+                    tree.colorHex = Int(hex)
+                    tree.shape = shape.rawValue
+                }
             }
+        }
+        .alert("Renomear rede", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Nome", text: $renameText)
+            Button("Salvar") {
+                let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { renaming?.name = name }
+                renaming = nil
+            }
+            Button("Cancelar", role: .cancel) { renaming = nil }
+        }
+        .confirmationDialog("Excluir esta rede?",
+                            isPresented: Binding(get: { deletingAlbum != nil }, set: { if !$0 { deletingAlbum = nil } }),
+                            titleVisibility: .visible, presenting: deletingAlbum) { album in
+            Button("Excluir rede", role: .destructive) { delete(album) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { album in
+            Text("“\(album.name)” será apagada. As fotos continuam na Galeria.")
+        }
+        .alert("Floresta cheia", isPresented: $forestFull) {
+            Button("Entendi", role: .cancel) {}
+        } message: {
+            Text("Sua floresta já tem \(Self.maxTrees) árvores, o máximo. Para plantar outra, exclua uma árvore.")
         }
         .sheet(isPresented: $creating) {
             if let selectedTree {
@@ -158,71 +279,102 @@ struct FusionPreview: View {
         }
     }
 
+    /// Como no Elo: na floresta, Pessoas à esquerda e Ajustes à direita; na árvore, voltar, nome e editar.
     private var forestControls: some View {
         VStack(spacing: 0) {
-            HStack {
+            Group {
                 if let selectedTree {
-                    Button("Voltar à floresta", systemImage: "chevron.left") { select(nil) }
-                        .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
-                    Text(selectedTree.name).font(.title(.title2)).lineLimit(1)
+                    HStack(spacing: 12) {
+                        topBarButton("chevron.left", label: "Voltar à floresta") { select(nil) }
+                        Text(selectedTree.name)
+                            .font(.system(.title3, design: .rounded, weight: .bold))
+                            .foregroundStyle(Elo.cream)
+                            .lineLimit(1)
+                            .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityAddTraits(.isHeader)
+                        topBarButton("pencil", label: "Editar árvore") { panel = .editTree(selectedTree) }
+                    }
                 } else {
-                    Text("Minha floresta").font(.title(.largeTitle)).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if #available(iOS 27.0, *) {
-                    Button("AirPlay", systemImage: "airplay.video") {
-                        shaking?.cancel()
-                        drop = nil
-                        airPlay.start(with: trees)
-                    }
-                    .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
-                }
-                if !trees.isEmpty, selectedTree == nil {
-                    Menu {
-                        ForEach(trees) { tree in
-                            Button(tree.name) { select(tree) }
+                    HStack(spacing: 12) {
+                        topBarButton("person.2", label: "Pessoas") { panel = .people }
+                        Spacer(minLength: 0)
+                        if #available(iOS 27.0, *) {
+                            topBarButton("airplay.video", label: "AirPlay") {
+                                shaking?.cancel()
+                                drop = nil
+                                airPlay.start(with: trees)
+                            }
                         }
-                    } label: {
-                        Label("Abrir uma árvore", systemImage: "tree")
-                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                        topBarButton("gearshape", label: "Ajustes") { panel = .settings }
                     }
-                    .glassEffect(.regular, in: .circle)
-                }
-                if selectedTree == nil && !trees.isEmpty {
-                    Button("Plantar", systemImage: "plus") { planting = true }
-                        .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.top, 4)
-            .shadow(color: .black.opacity(0.7), radius: 12)
+            .padding(.top, 6)
             Spacer(minLength: 0)
             if let selectedTree {
                 treePanel(selectedTree)
-            } else if trees.isEmpty {
-                Button("Plantar a primeira árvore", systemImage: "leaf.fill") { planting = true }
-                    .buttonStyle(AccentButtonStyle())
             } else {
-                Text("Toque numa árvore para abrir")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 15).padding(.vertical, 10)
-                    .background(.regularMaterial, in: Capsule())
-                    .allowsHitTesting(false)
+                VStack(spacing: 12) {
+                    if !trees.isEmpty {
+                        Text("Toque numa árvore para abrir")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(.regularMaterial, in: Capsule())
+                            // a cena 3D não é lida pelo VoiceOver: as árvores entram por aqui
+                            .accessibilityActions {
+                                ForEach(trees) { tree in Button("Abrir \(tree.name)") { select(tree) } }
+                            }
+                    }
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        if trees.count < Self.maxTrees { planting = true } else { forestFull = true }
+                    } label: {
+                        Text("Plantar Árvore")
+                            .font(.headline)
+                            .foregroundStyle(Elo.cream)
+                            .padding(.horizontal, 32)
+                            .frame(minHeight: 50)
+                            .eloRaisedControl(Capsule())
+                    }
+                    .buttonStyle(EloRaisedPressStyle())
+                }
+                .padding(.bottom, 16)
             }
         }
-        .padding(.bottom, 16)
+    }
+
+    private func topBarButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            SoundScape.shared.softTap()
+            action()
+        } label: {
+            EloRoundIcon(symbol: symbol)
+        }
+        .buttonStyle(EloRaisedPressStyle())
+        .accessibilityLabel(label)
     }
 
     private func treePanel(_ tree: Tree) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Button("Nova rede", systemImage: "plus") { creating = true }
-                    .buttonStyle(AccentButtonStyle())
-                Spacer(minLength: 6)
-                if tree.albums.contains(where: { !$0.photos.isEmpty }) {
-                    Button("Sacudir", systemImage: "waveform") { shake() }
-                        .buttonStyle(GlassButtonStyle())
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Button { creating = true } label: {
+                    Label("Nova rede", systemImage: "plus")
+                        .font(.headline)
+                        .foregroundStyle(Elo.cream)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 44)
+                        .eloRaisedControl(Capsule())
                 }
+                .buttonStyle(EloRaisedPressStyle())
+                Spacer(minLength: 0)
+                if tree.albums.contains(where: { !$0.photos.isEmpty }) {
+                    topBarButton("waveform", label: "Sacudir") { shake() }
+                }
+                topBarButton("person.2", label: "Pessoas desta árvore") { panel = .treePeople(tree) }
             }
             if !tree.albums.isEmpty {
                 ScrollView(.horizontal) {
@@ -231,23 +383,86 @@ struct FusionPreview: View {
                             Button { open(album) } label: {
                                 VStack(alignment: .leading, spacing: 7) {
                                     Image(systemName: "point.3.connected.trianglepath.dotted")
-                                        .foregroundStyle(BotanicalStyle.accent)
+                                        .foregroundStyle(Elo.leaf)
                                         .accessibilityHidden(true)
-                                    Text(album.name).font(.title(.headline)).lineLimit(1)
-                                    Text("\(album.photos.count) fotos").font(.footnote).foregroundStyle(.secondary)
+                                    Text(album.name).font(.headline).lineLimit(1)
+                                    Text(album.photos.count == 1 ? "1 foto" : "\(album.photos.count) fotos")
+                                        .font(.footnote).foregroundStyle(.secondary)
                                 }
                                 .frame(width: 120, alignment: .leading)
                                 .glassPanel(cornerRadius: 16)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Renomear", systemImage: "pencil") { renameText = album.name; renaming = album }
+                                Button("Excluir", systemImage: "trash", role: .destructive) { deletingAlbum = album }
+                            }
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
             }
         }
-        .glassPanel()
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 22)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
+        .eloFloor(from: .bottom)
+    }
+
+    private func plant(_ name: String, hex: UInt32, shape: TreeShape, date: Date) {
+        let tree = Tree(name: name)
+        tree.createdAt = date
+        tree.colorHex = Int(hex)
+        tree.shape = shape.rawValue
+        tree.didPrepareAlbums = true
+        context.insert(tree)
+        context.processPendingChanges()
+        context.undoManager?.setActionName(String(localized: "Plantar"))
+        SoundScape.shared.bell()
+        select(tree)
+    }
+
+    private func delete(_ tree: Tree) {
+        select(nil)
+        context.deleteTree(tree)
+        context.processPendingChanges()
+        context.undoManager?.setActionName(String(localized: "Apagar"))
+    }
+
+    private func delete(_ album: Album) {
+        // carregadas antes de apagar: o "desfazer" do SwiftData precisa delas (ver `deleteTree`)
+        _ = album.photos.count
+        context.delete(album)
+        context.processPendingChanges()
+        deletingAlbum = nil
+    }
+
+    /// Microfone e sensor de movimento só ficam ligados enquanto uma rede está aberta.
+    private func updateSensors() {
+        let wanted = phase == .active && openedAlbum != nil && !airPlay.isOpen
+        // as duas chamadas podem se repetir sem efeito
+        if wanted && motionReactive { ShakeMonitor.shared.start() } else { ShakeMonitor.shared.stop() }
+        guard wanted != listening else { return }
+        listening = wanted
+        if wanted { BlowMonitor.shared.start() } else { BlowMonitor.shared.stop() }
+    }
+
+    private func refreshWeather(for place: ForestPlace) async {
+        while !Task.isCancelled {
+            let recent = report.map { abs($0.fetchedAt.timeIntervalSinceNow) < 10 * 60 } ?? false
+            var failed = false
+            if reportPlace != place || !recent {
+                do {
+                    let result = try await ForestWeather.fetch(for: place)
+                    try Task.checkCancellation()
+                    report = result
+                    reportPlace = place
+                } catch {
+                    failed = true
+                }
+            }
+            guard (try? await Task.sleep(for: .seconds(failed ? 120 : 600))) != nil else { return }
+        }
     }
 
     private func select(_ tree: Tree?) {
@@ -261,6 +476,7 @@ struct FusionPreview: View {
         drop = nil
         forestInFocus = false
         albumHub = nil
+        focus.close()
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = album }
     }
 
@@ -268,6 +484,7 @@ struct FusionPreview: View {
         forestInFocus = false
         albumObscured = false
         albumHub = nil
+        focus.close()
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = nil }
     }
 
@@ -310,6 +527,7 @@ struct FusionPreview: View {
                 }
             }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            SoundScape.shared.rustleLeaves()
             drop = ForestDrop(treeID: tree.persistentModelID, photos: cards)
         }
     }
