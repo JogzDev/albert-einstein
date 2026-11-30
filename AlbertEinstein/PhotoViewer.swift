@@ -89,6 +89,10 @@ struct PhotoViewer: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
+                if polaroid {
+                    CoachTipView(tips: ids.count > 1 ? [.openOriginal, .swipePhotos] : [.openOriginal])
+                        .allowsHitTesting(false)
+                }
                 HStack(spacing: 8) {
                     pageButton("Foto anterior", symbol: "chevron.left", offset: -1)
                     Text(polaroid || original
@@ -124,7 +128,7 @@ struct PhotoViewer: View {
             #endif
         }
         .foregroundStyle(BotanicalStyle.ink)
-        .tint(BotanicalStyle.ink)
+        .tint(BotanicalStyle.sage)      // botões de barra iguais ao OK dos Ajustes
         .preferredColorScheme(.dark)
         .accessibilityAction(.escape, close)
         .task(id: PrintInput(id: currentID, ready: images.photos[currentID] != nil)) {
@@ -139,6 +143,7 @@ struct PhotoViewer: View {
                         select: { currentID = $0 }, close: { showingOriginal = false })
         }
         .onChange(of: currentID) { _, id in
+            CoachTips.shared.complete(.swipePhotos)
             zoomed = false
             select(id)
         }
@@ -163,7 +168,10 @@ struct PhotoViewer: View {
                         ZStack {
                             PolaroidPrint(id: id, image: full, faces: faceBoxes(id))
                                 .contentShape(Rectangle())
-                                .onTapGesture { showingOriginal = true }
+                                .onTapGesture {
+                                    CoachTips.shared.complete(.openOriginal)
+                                    showingOriginal = true
+                                }
                             if showingFaces, id == currentID, let full {
                                 // a cópia é um quadrado; os rostos seguem o mesmo recorte
                                 let side = min(full.size.width, full.size.height)

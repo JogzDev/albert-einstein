@@ -74,7 +74,22 @@ final class FocusController {
 
     /// Espaço coberto no topo e no pé da tela, em pontos.
     private static let topSpace: Float = 150
-    private var bottomSpace: Float { phase == .choosing ? 300 : 160 }
+    /// Embaixo: só a alça com o painel recolhido; o painel inteiro quando aberto.
+    private var bottomSpace: Float { panelOpen ? (phase == .choosing ? 260 : 150) : 70 }
+    /// O painel de pessoas (ou dos resultados) está aberto pela alça?
+    var panelOpen = false {
+        didSet {
+            guard panelOpen != oldValue, let scene else { return }
+            fit(scene)
+        }
+    }
+    /// Largura da coluna de controles à direita (celular deitado); 0 em pé.
+    var sidePanel: Float = 0 {
+        didSet {
+            guard sidePanel != oldValue, let scene else { return }
+            fit(scene)
+        }
+    }
 
     // MARK: Ciclo
 
@@ -102,6 +117,7 @@ final class FocusController {
     func close() {
         fitTask?.cancel()
         scene = nil
+        panelOpen = false       // cada rede abre limpa, com o painel recolhido
         data = FocusData()
         faces = [:]
         photoFaces = [:]
@@ -117,6 +133,7 @@ final class FocusController {
         s.autoFit = true
         s.snapFit = true
         s.coreLift = 0
+        s.insetRight = sidePanel
         s.replayGrowth(after: 0.25)
         // nasce com a árvore no meio; com a câmera já presa a ela, a rede sobe para caber nos controles
         fitTask?.cancel()
@@ -127,9 +144,19 @@ final class FocusController {
         }
     }
 
+    /// O celular girou: o espaço livre mudou, a rede se reenquadra.
+    func refit() {
+        guard let scene else { return }
+        fit(scene)
+    }
+
     private func fit(_ s: MemoryScene) {
-        s.insetTop = Self.topSpace
-        s.insetBottom = bottomSpace
+        // deitado (tela baixa), os controles ficam na coluna ou recolhidos na alça da direita:
+        // em cima só o título, embaixo quase nada
+        let lying = sidePanel > 0 || s.viewSize.y < 520
+        s.insetTop = lying ? 70 : Self.topSpace
+        s.insetBottom = lying ? 20 : bottomSpace
+        s.insetRight = sidePanel
         s.coreLift = max(0, (s.insetBottom - s.insetTop) / 2)
         s.autoFit = true
     }

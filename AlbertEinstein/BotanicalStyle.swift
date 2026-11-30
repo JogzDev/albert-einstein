@@ -12,6 +12,8 @@ enum BotanicalStyle {
     static let paperShade = Color(hex: 0x0E1A10)
     /// Primary action, as in the designers' buttons (black text on it).
     static let accent = Color(hex: 0x8FE070)
+    /// Verde-sálvia dos botões (o mesmo do OK dos Ajustes, `Elo.leaf`).
+    static let sage = Color(hex: 0xA9C79A)
     /// Halo around light: threads, nodes, selected things.
     static let glow = Color(hex: 0xBFFFC4)
     static let sheet = Color(hex: 0x070D08)
@@ -35,41 +37,34 @@ extension Font {
     static func title(_ style: Font.TextStyle = .title) -> Font { .system(style, design: .rounded).weight(.bold) }
 }
 
-/// The designers' primary button: black text on an accent capsule; it shrinks a little when pressed.
-struct AccentButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration) }
+/// Botão do app que não é preto: o mesmo vidro do sistema e o texto ou símbolo em verde-sálvia
+/// do OK dos Ajustes. Os dois estilos abaixo ficaram iguais de propósito; os nomes seguem só para
+/// não mexer em todas as telas que já os usam.
+private struct SageGlassLabel: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var isEnabled
 
-    private struct Label: View {
-        let configuration: Configuration
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.black.opacity(0.85))
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .frame(minHeight: 44)
-                .background(BotanicalStyle.accent, in: Capsule())
-                .opacity(isEnabled ? 1 : 0.4)
-                .scaleEffect(configuration.isPressed ? 0.94 : 1)
-                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
-        }
+    var body: some View {
+        configuration.label
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(BotanicalStyle.sage)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 44, minHeight: 44)
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .opacity(isEnabled ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
-/// The designers' secondary controls: white symbol or text on a glass capsule (a circle when it holds one symbol).
+/// Ação principal de uma tela.
+struct AccentButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { SageGlassLabel(configuration: configuration) }
+}
+
+/// Controles secundários (voltar, fotos, juntar, compartilhar).
 struct GlassButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 12)
-            .frame(minWidth: 40, minHeight: 40)
-            .background(.ultraThinMaterial, in: Capsule())
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
-    }
+    func makeBody(configuration: Configuration) -> some View { SageGlassLabel(configuration: configuration) }
 }
 
 extension View {

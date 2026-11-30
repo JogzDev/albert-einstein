@@ -90,9 +90,6 @@ struct ForestTreeEditor: View {
                     .accessibilityLabel("Cor \(index + 1)")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
-                ColorPicker("Outra cor", selection: $color, supportsOpacity: false)
-                    .labelsHidden()
-                    .frame(width: 44, height: 44)
             }
 
             section("Formato")

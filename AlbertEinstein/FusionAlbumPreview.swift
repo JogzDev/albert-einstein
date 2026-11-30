@@ -59,6 +59,9 @@ struct FusionAlbumPreview: View {
     private var obscured: Bool { openedPhoto != nil || panel != nil || renameTarget != nil }
     private var unnamedCount: Int { album.photos.flatMap(\.faces).count { !$0.isDeleted && $0.person == nil } }
 
+    @Environment(\.verticalSizeClass) private var verticalSize
+    private var landscape: Bool { verticalSize == .compact }
+
     var body: some View {
         let graph = FusionAlbumActions.graph(for: album)
         let photos = album.orderedPhotos
@@ -80,10 +83,9 @@ struct FusionAlbumPreview: View {
         }
         VStack(spacing: 0) {
             header(canSearch: elo == nil && !inFocus && !graph.photoIDsByPerson.isEmpty)
+                .zIndex(1)      // deitado, o fundo da coluna da direita sobe até aqui: o + fica por cima
             if let elo, !showingLibrary {
-                Spacer(minLength: 0)
-                    .allowsHitTesting(false)
-                eloControls(elo)
+                eloArea(elo)
             } else if showingLibrary {
                 library(photos)
             } else {
@@ -266,6 +268,128 @@ struct FusionAlbumPreview: View {
             })
     }
 
+    /// A rede ocupa a tela limpa. O painel de pessoas (ou dos resultados) fica recolhido numa alça:
+    /// embaixo em pé, à direita deitado. Ver as fotos é sempre o botão redondo no canto.
+    @ViewBuilder private func eloArea(_ focus: FocusController) -> some View {
+        let tips = focus.people.isEmpty ? []
+            : focus.phase == .results ? [CoachTip.highlightPerson, .openPhoto, .zoomNetwork] : [.chooseAll]
+        if landscape {
+            HStack(alignment: .bottom, spacing: 0) {
+                VStack(alignment: .trailing, spacing: 10) {
+                    Spacer(minLength: 0)
+                        .allowsHitTesting(false)
+                    CoachTipView(tips: tips)
+                        .allowsHitTesting(false)
+                        .frame(maxWidth: .infinity)
+                    showPhotosButton(focus)
+                }
+                .padding(.trailing, 12)
+                .padding(.bottom, 12)
+                if focus.panelOpen {
+                    eloPanel(focus, side: true)
+                        .frame(width: FusionPreview.sideWidth)
+                        .transition(.move(edge: .trailing))
+                } else {
+                    panelHandle(focus, side: true)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .onAppear {
+                focus.sidePanel = focus.panelOpen ? Float(FusionPreview.sideWidth) : 0
+                // a tela nova só chega à cena no próximo quadro: reenquadra logo depois
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focus.refit() }
+            }
+            .onChange(of: focus.panelOpen) { _, open in focus.sidePanel = open ? Float(FusionPreview.sideWidth) : 0 }
+        } else {
+            VStack(spacing: 10) {
+                Spacer(minLength: 0)
+                    .allowsHitTesting(false)
+                CoachTipView(tips: tips)
+                    .allowsHitTesting(false)
+                HStack {
+                    Spacer(minLength: 0)
+                    showPhotosButton(focus)
+                }
+                .padding(.horizontal, 18)
+                if focus.panelOpen {
+                    eloPanel(focus, side: false)
+                        .transition(.move(edge: .bottom))
+                } else {
+                    panelHandle(focus, side: false)
+                }
+            }
+            .onAppear {
+                focus.sidePanel = 0
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focus.refit() }
+            }
+        }
+    }
+
+    /// Ver a rede com as fotos de quem foi escolhido: o mesmo botão, aberto ou recolhido.
+    @ViewBuilder private func showPhotosButton(_ focus: FocusController) -> some View {
+        if focus.phase == .choosing, !focus.selected.isEmpty {
+            let count = focus.resultPhotos.count
+            Button {
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                focus.confirm()
+            } label: {
+                Image(systemName: "point.3.filled.connected.trianglepath.dotted")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Elo.cream)
+                    .frame(width: 56, height: 56)
+                    .eloRaisedControl(Circle())
+            }
+            .buttonStyle(EloRaisedPressStyle())
+            .disabled(count == 0 || focus.switching)
+            .accessibilityLabel(count == 1 ? "Ver 1 foto" : "Ver \(count) fotos")
+            .accessibilityIdentifier("albumConnections")
+            .transition(.scale.combined(with: .opacity))
+        }
+    }
+
+    /// A alça: tocar ou arrastar abre e fecha o painel.
+    private func panelHandle(_ focus: FocusController, side: Bool) -> some View {
+        let toggle = {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.snappy) { focus.panelOpen.toggle() }
+        }
+        return Capsule()
+            .fill(Elo.cream.opacity(0.55))
+            .frame(width: side ? 5 : 40, height: side ? 40 : 5)
+            .frame(width: side ? 28 : 120, height: side ? 120 : 28)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: toggle)
+            .gesture(DragGesture(minimumDistance: 12).onEnded { value in
+                let pull = side ? -value.translation.width : -value.translation.height
+                if (pull > 24) != focus.panelOpen { toggle() }
+            })
+            .accessibilityElement()
+            .accessibilityLabel(focus.panelOpen ? "Esconder painel" : "Mostrar pessoas e busca")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { toggle() }
+    }
+
+    /// O painel aberto: a alça no topo (ou à esquerda, deitado) e o conteúdo.
+    private func eloPanel(_ focus: FocusController, side: Bool) -> some View {
+        let content = eloControls(focus)
+        return Group {
+            if side {
+                HStack(spacing: 0) {
+                    panelHandle(focus, side: true)
+                    content.padding(.trailing, 14)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    panelHandle(focus, side: false)
+                    content.padding(.horizontal, 18)
+                }
+            }
+        }
+        .padding(.vertical, side ? 14 : 0)
+        .padding(.bottom, side ? 0 : 10)
+        .eloSheetPanel(side ? .trailing : .bottom)
+    }
+
     private func eloControls(_ focus: FocusController) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if focus.phase == .results {
@@ -285,10 +409,6 @@ struct FusionAlbumPreview: View {
                 analysisStatus
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
-        .eloFloor()
         .animation(.snappy, value: focus.phase)
     }
 
@@ -307,12 +427,6 @@ struct FusionAlbumPreview: View {
                         .accessibilityIdentifier("albumReviewFaces")
                 }
                 Spacer(minLength: 0)
-                if !album.photos.isEmpty {
-                    Button("Todas as fotos", systemImage: "photo.on.rectangle.angled") { showingLibrary = true }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(GlassButtonStyle())
-                        .accessibilityIdentifier("albumPhotoLibrary")
-                }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(selectionNames).font(.headline).lineLimit(1)
@@ -382,11 +496,17 @@ struct FusionAlbumPreview: View {
                 .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
                 .accessibilityIdentifier("albumSearch")
             }
+            if !album.photos.isEmpty && !showingLibrary {
+                Button("Todas as fotos", systemImage: "photo.on.rectangle.angled") { showingLibrary = true }
+                    .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+                    .accessibilityIdentifier("albumPhotoLibrary")
+            }
             Button("Juntar fotos", systemImage: "plus") { panel = .photos }
                 .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
         }
         .padding(.horizontal, 18)
         .frame(height: Self.headerHeight)
+        .padding(.top, landscape ? 12 : 0)      // deitado, longe da borda de cima
     }
 
     private func library(_ photos: [Photo]) -> some View {
