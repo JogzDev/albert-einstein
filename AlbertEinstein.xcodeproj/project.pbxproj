@@ -258,6 +258,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = GallerySearch-Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Nós";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Sua localização aproximada ajusta a luz e o tempo da floresta.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para trazer fotos da sua Galeria para as árvores. Tudo fica no seu iPhone.";
@@ -294,6 +295,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = GallerySearch-Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Nós";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Sua localização aproximada ajusta a luz e o tempo da floresta.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Para trazer fotos da sua Galeria para as árvores. Tudo fica no seu iPhone.";
