@@ -11,6 +11,7 @@ enum FusionChecks {
         if arguments.bool(forKey: "fusionCheckPolish") {
             try checkAlbumImport()
             await checkPolaroidCache()
+            checkFocusedFraming()
             return nil
         }
         if arguments.bool(forKey: "fusionCheckAlbumSize") { return checkAlbumSize(in: context) }
@@ -95,6 +96,45 @@ enum FusionChecks {
         let replacementCrop = await PolaroidImages.prepare(replacement, id: id, faces: faces)
         precondition(replacementCrop !== first)
         NSLog("ELO_POLAROID_CACHE passed coalesced=1 changedCrop=invalidated square=1 improvedSource=invalidated")
+    }
+
+    private static func checkFocusedFraming() {
+        let people = (0..<54).map { index in
+            FocusPerson(id: "person-\(index)", name: "Pessoa \(index)", colorHex: 0xA0C677, weight: 1)
+        }
+        let selectedIDs = [0, 14, 28, 42].map { people[$0].id }
+        let photos = people.enumerated().map { index, person in
+            FocusPhoto(id: "single-\(index)", people: [person.id], date: nil)
+        } + [FocusPhoto(id: "group", people: selectedIDs, date: nil)] + (1...3).map { index in
+            FocusPhoto(id: "other-\(index)", people: [people[index].id], date: nil)
+        }
+        let focus = FocusController()
+        focus.show(FocusData(people: people, photos: photos))
+        guard let scene = focus.scene else { preconditionFailure("Expected a scene") }
+        let overviewPositions = scene.nodes.map(\.pos)
+        for _ in 0..<90 { scene.update(dt: 1 / 30) }
+        let overviewZoom = scene.zoom
+        selectedIDs.forEach { focus.toggle($0) }
+        focus.confirm()
+        for _ in 0..<30 { scene.update(dt: 1 / 30); scene.updateCompact() }
+        let drawn = scene.nodes.filter { !$0.isCore && $0.hide < 1 }
+        precondition(photos.count == 58 && focus.resultPhotos.count == 5 && drawn.count == 9)
+        precondition(!scene.compact && scene.zoom > overviewZoom * 1.5)
+        precondition(drawn.allSatisfy { node in
+            let point = scene.screenPoint(node.pos)
+            return node.appear > 0.65 && point.x >= 22 && point.x <= CGFloat(scene.viewSize.x) - 22 &&
+                point.y >= CGFloat(scene.insetTop) && point.y <= CGFloat(scene.viewSize.y - scene.insetBottom)
+        })
+        guard let shared = drawn.first(where: { $0.photoID == "group" }) else {
+            preconditionFailure("Expected the shared photo")
+        }
+        precondition((shared.target ?? shared.pos) == .zero && abs(shared.pos.x) < 2 && abs(shared.pos.y) < 2)
+        let resultZoom = scene.zoom
+        focus.backToChoosing()
+        for _ in 0..<90 { scene.update(dt: 1 / 30) }
+        precondition(scene.nodes.map(\.pos) == overviewPositions)
+        focus.close()
+        NSLog("ELO_FOCUS_FRAMING passed library=58 people=4 displayed=5 overview_zoom=%.2f result_zoom=%.2f", overviewZoom, resultZoom)
     }
 
     private static func checkAlbumSize(in context: ModelContext) -> Album {

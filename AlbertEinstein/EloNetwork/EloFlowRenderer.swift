@@ -390,6 +390,7 @@ nonisolated final class EloFlowRenderer {
         var childCursor = 0
         var total: Float = 0
         var plain: Float = 0              // o mesmo total sem a densidade de cada linha
+        var visibleEdges: Float = 0
 
         for (e, l) in links.enumerated() {
             let na = nodes[l.a], nb = nodes[l.b]
@@ -457,7 +458,9 @@ nonisolated final class EloFlowRenderer {
 
             var w = edge.length * max(g, 0.05) * (0.4 + 1.2 * edge.pad)
             if dimmed { w *= 0.3 }             // menos partículas: mais apagada
-            w *= max(0, 1 - fadeE)
+            let visibility = max(0, 1 - fadeE)
+            w *= visibility
+            visibleEdges += visibility
             // densidade cheia só nas linhas acesas; as demais correm com poucas partículas
             let perEdge = !focusing ? Self.calmRiders : (lit ? Self.litRiders : Self.offRiders)
             weights[e] = w * Float(perEdge) / Float(Self.calmRiders)
@@ -474,7 +477,7 @@ nonisolated final class EloFlowRenderer {
         // riders crescem com o comprimento da rede; a aura, com o número de nós
         // `total / plain` é o quanto a densidade de cada linha muda a quantidade
         let share = plain > 0 ? total / plain : 0
-        let riders = min(Int(Float(edgeCount * Self.calmRiders) * share), maxParticles)
+        let riders = min(Int(visibleEdges * Float(Self.calmRiders) * share), maxParticles)
         // a nuvem só existe em volta dos selecionados; sem seleção, nenhuma partícula é calculada
         let aura = scene.auraNodes.isEmpty ? 0 : min(nodeCount * 80, maxParticles - riders)
         let scaledRiders = Int(Float(riders) * particleScale)

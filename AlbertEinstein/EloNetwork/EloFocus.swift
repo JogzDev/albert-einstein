@@ -70,7 +70,7 @@ final class FocusController {
     @ObservationIgnored private(set) var photoAt: [Int: FocusPhoto] = [:]
     @ObservationIgnored private(set) var personNodes: [String: Int] = [:]
     /// Tamanho da cena só com a árvore e as pessoas.
-    @ObservationIgnored private var base: (nodes: Int, links: Int)?
+    @ObservationIgnored private var base: (nodes: Int, links: Int, positions: [SIMD2<Float>])?
     @ObservationIgnored private var fitTask: Task<Void, Never>?
 
     /// Espaço coberto no topo e no pé da tela, em pontos.
@@ -143,6 +143,7 @@ final class FocusController {
         s.insetTop = Self.topSpace
         s.insetBottom = bottomSpace
         s.coreLift = max(0, (s.insetBottom - s.insetTop) / 2)
+        s.anchorCore = phase == .choosing
         s.autoFit = true
     }
 
@@ -171,13 +172,15 @@ final class FocusController {
 
     /// As outras pessoas somem no lugar, a árvore fica transparente e as fotos brotam.
     func confirm() {
-        guard !selected.isEmpty, !resultPhotos.isEmpty, !switching, let s = scene else { return }
+        let photos = resultPhotos
+        guard !photos.isEmpty, !switching, let s = scene else { return }
+        fitTask?.cancel()
         phase = .results
         clearHighlight(s)
-        addPhotos(resultPhotos, for: Set(selected), to: s)
+        addPhotos(photos, for: Set(selected), to: s)
         setFocus(on: true, s)
         updateDimming()
-        if s.coreLift > 0 { fit(s) }
+        fit(s)
     }
 
     /// Tira as fotos e traz tudo de volta.
@@ -188,11 +191,15 @@ final class FocusController {
         if let base {
             s.endDrag()
             s.trimGraph(nodes: base.nodes, links: base.links)
+            for node in s.nodes where node.person != nil {
+                let position = base.positions[node.id]
+                node.target = node.pos == position ? nil : position
+            }
         }
         photoAt = [:]
         setFocus(on: false, s)
         updateDimming()
-        if s.coreLift > 0 { fit(s) }
+        fit(s)
     }
 
     /// Pessoa tocada com as fotos à mostra: acendem as linhas das fotos em que ela aparece.
@@ -288,8 +295,7 @@ final class FocusController {
             nodes.append(n)
         }
         s.loadGraph(nodes, extra: [])
-        s.settle()
-        base = (nodes: s.nodes.count, links: s.links.count)
+        base = (nodes: s.nodes.count, links: s.links.count, positions: nodes.map(\.pos))
         photoAt = [:]
         personNodes = Dictionary(nodes.compactMap { n in n.person.map { ($0.id, n.id) } }, uniquingKeysWith: { a, _ in a })
         updateDimming(s)
@@ -305,13 +311,18 @@ final class FocusController {
         // as pessoas à mostra, sempre na mesma ordem: a mesma seleção dá a mesma rede
         let shown = personNodes.filter { people.contains($0.key) }.map(\.value).sorted()
         let index = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($0.element, $0.offset) })
+        let positions = EloPhotoSlots.peopleInFocus(shown.count)
+        for (nodeID, position) in zip(shown, positions) {
+            let node = s.nodes[nodeID]
+            node.target = node.pos == position ? nil : position
+        }
         let entries: [(photo: FocusPhoto, people: [Int])] = photos.prefix(MemoryScene.maxNodes - base.nodes)
             .compactMap { photo in
                 let ids = photo.people.filter(people.contains).compactMap { personNodes[$0] }
                 guard !ids.isEmpty else { return nil }
                 return (photo, ids)
             }
-        let places = EloPhotoSlots.layout(people: shown.map { s.nodes[$0].pos },
+        let places = EloPhotoSlots.layout(people: positions,
                                           photos: entries.map { $0.people.compactMap { index[$0] } })
 
         var newNodes: [MemoryNode] = []
@@ -321,14 +332,15 @@ final class FocusController {
             let owner = entry.people[0]
             let from = s.nodes[owner].pos
             let n = MemoryNode(id: base.nodes + i, parent: owner, photoID: entry.photo.id, depth: 2,
-                               pos: from + (place - from) * 0.35, restLength: simd_distance(from, place), radius: 16)
+                               pos: from + (place - from) * 0.35, restLength: simd_distance(from, place),
+                               radius: 16, growthTime: 0.42 + Float(i % 3) * 0.06)
             n.target = place
             n.pinned = true                       // a simulação de forças não mexe nela
-            n.revealDelay = Float(i) * 0.012
+            n.revealDelay = min(Float(i) * 0.012, 0.35)
             newNodes.append(n)
             map[n.id] = entry.photo
             for other in entry.people.dropFirst() {
-                newLinks.append(MemoryLink(a: n.id, b: other, kind: .person, strength: 0.7))
+                newLinks.append(MemoryLink(a: n.id, b: other, kind: .person, strength: 0.7, growthTime: 0.6))
             }
         }
         s.appendGraph(newNodes, links: newLinks)

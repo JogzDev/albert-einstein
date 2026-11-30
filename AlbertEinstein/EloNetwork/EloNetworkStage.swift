@@ -280,7 +280,7 @@ final class EloNetworkStage: NSObject {
         setFrameRate(clock - stillSince > 0.5 ? 20 : 30)
         guard syncOn, network.zoom > 0.01 else { return }
         if !syncReady {
-            anchor = network.anchorCore && network.hasCore && !network.nodes.isEmpty ? network.nodes[0].pos : network.cam
+            anchor = network.hasCore && !network.nodes.isEmpty ? network.nodes[0].pos : network.cam
             distance = Float(cameraNode.position.z)
             lastSync = CACurrentMediaTime()
             syncReady = true

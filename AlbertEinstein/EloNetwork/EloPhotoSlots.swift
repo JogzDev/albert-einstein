@@ -9,11 +9,26 @@ nonisolated enum EloPhotoSlots {
     private static let personClear: Float = 66    // da foto ao centro de uma pessoa
     private static let treeClear: Float = 96      // da foto ao centro da árvore
 
+    /// Arrange the selected portraits independently of the full album's outer ring.
+    static func peopleInFocus(_ count: Int) -> [SIMD2<Float>] {
+        guard count > 0 else { return [] }
+        if count == 1 { return [.zero] }
+        let radius = max(142, 112 * Float(count) / (2 * .pi))
+        let start: Float = count == 2 ? .pi : -.pi / 2 + .pi / Float(count)
+        return (0..<count).map { index in
+            let angle = start + Float(index) * 2 * .pi / Float(count)
+            return SIMD2(cos(angle), sin(angle)) * radius
+        }
+    }
+
     /// `people`: posição de cada pessoa à mostra. `photos`: os índices de `people` em cada foto
     /// (o primeiro é a pessoa de onde ela brota). Devolve um lugar por foto, na mesma ordem.
     static func layout(people: [SIMD2<Float>], photos: [[Int]]) -> [SIMD2<Float>] {
         guard !photos.isEmpty, !people.isEmpty else { return [] }
         let shared = photos.indices.filter { photos[$0].count > 1 }
+        let centerPhoto = shared.max { (photos[$0].count, -$0) < (photos[$1].count, -$1) }
+        let toPlace = photos.indices.filter { $0 != centerPhoto }
+        guard !toPlace.isEmpty else { return [.zero] }
         let ringIn = people.map { simd_length($0) }.min() ?? 250
         let ringOut = people.map { simd_length($0) }.max() ?? 320
 
@@ -50,7 +65,7 @@ nonisolated enum EloPhotoSlots {
             slots = honeycomb(radius: reach, spacing: spacing).filter { slot in
                 simd_length(slot) >= treeClear && people.allSatisfy { simd_distance($0, slot) >= personClear }
             }
-            if slots.count >= photos.count * 5 / 4 + 2 { break }
+            if slots.count >= toPlace.count * 5 / 4 + 2 { break }
             if spacing > gap { spacing = max(gap, spacing * 0.92) } else { reach += gap }
         }
 
@@ -64,15 +79,15 @@ nonisolated enum EloPhotoSlots {
         // as com mais gente escolhem primeiro (têm menos opções); depois trocas que encurtam o caminho
         var taken = [Bool](repeating: false, count: slots.count)
         var chosen = [Int](repeating: 0, count: photos.count)
-        for i in photos.indices.sorted(by: { (photos[$0].count, $1) > (photos[$1].count, $0) }) {
+        for i in toPlace.sorted(by: { (photos[$0].count, $1) > (photos[$1].count, $0) }) {
             let best = slots.indices.filter { !taken[$0] }.min { cost(i, slots[$0]) < cost(i, slots[$1]) }!
             taken[best] = true
             chosen[i] = best
         }
         for _ in 0..<4 {
             var improved = false
-            for i in photos.indices {
-                for j in photos.indices where j > i {
+            for i in toPlace {
+                for j in toPlace where j > i {
                     let now = cost(i, slots[chosen[i]]) + cost(j, slots[chosen[j]])
                     if cost(i, slots[chosen[j]]) + cost(j, slots[chosen[i]]) < now - 1 {
                         chosen.swapAt(i, j)
@@ -88,7 +103,7 @@ nonisolated enum EloPhotoSlots {
             }
             if !improved { break }
         }
-        return chosen.map { slots[$0] }
+        return photos.indices.map { $0 == centerPhoto ? .zero : slots[chosen[$0]] }
     }
 
     private static func honeycomb(radius: Float, spacing: Float) -> [SIMD2<Float>] {

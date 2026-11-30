@@ -29,7 +29,9 @@ private struct EloNodes: View, Equatable {
     var body: some View {
         let highlight = highlightSet()
         let chosen = Set(focus.selected)
-        let companions = focus.phase == .choosing ? focus.availableCompanions : nil
+        let choosing = focus.phase == .choosing
+        let companions = choosing ? focus.availableCompanions : nil
+        let crowded = choosing ? focus.crowded : chosen.count > 20
         // Keep items just outside the frame ready while dragging and zooming.
         let margin: CGFloat = 140
         let nearby = CGRect(x: -margin, y: -margin, width: CGFloat(scene.viewSize.x) + 2 * margin,
@@ -61,7 +63,7 @@ private struct EloNodes: View, Equatable {
                     .position(scene.screenPoint(core.pos))
             }
 
-            ForEach(scene.nodes.filter { !$0.isCore && nearby.contains(scene.screenPoint($0.pos)) }) { n in
+            ForEach(scene.nodes.filter { !$0.isCore && $0.hide < 1 && nearby.contains(scene.screenPoint($0.pos)) }) { n in
                 let dim = highlight.map { !$0.contains(n.id) } ?? false
                 let linked = n.person.map { companions?.contains($0.id) == true } == true
                 let shaded = !chosen.isEmpty && !linked && n.person.map { !chosen.contains($0.id) } == true
@@ -76,11 +78,11 @@ private struct EloNodes: View, Equatable {
                             .accessibilityAddTraits(chosen.contains(p.id) ? [.isButton, .isSelected] : .isButton)
                             .accessibilityAction { tap(n, p) }
                     } else if let p = n.person {
-                        PersonBall(person: p, face: focus.faces[p.id], zoom: scene.zoom, crowded: focus.crowded,
+                        PersonBall(person: p, face: focus.faces[p.id], zoom: scene.zoom, crowded: crowded,
                                    selected: chosen.contains(p.id) || linked || scene.selectedID == n.id,
                                    // de longe os nomes se atropelam: fica o de quem foi tocado
-                                   named: !focus.crowded || scene.zoom >= 0.45 || scene.selectedID == n.id,
-                                   checkmark: focus.phase == .choosing && chosen.contains(p.id))
+                                   named: !crowded || scene.zoom >= 0.45 || scene.selectedID == n.id,
+                                   checkmark: choosing && chosen.contains(p.id))
                             .onTapGesture { tap(n, p) }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(p.name)
@@ -334,7 +336,7 @@ private struct PhotoChip: View {
     var highlighted = false
 
     var body: some View {
-        let w = zoom.isFinite ? min(max(50 * CGFloat(zoom), 28), 124) : 30
+        let w = zoom.isFinite ? min(max(50 * CGFloat(zoom), 34), 124) : 34
         let glow = Color(hex: 0xBFFFC4)
         // A polaroid é montada sempre no tamanho máximo e só encolhida pela escala: no zoom a
         // camada já pintada é reaproveitada, em vez de a CPU redesenhar degradês e foto a cada quadro.
@@ -393,7 +395,7 @@ struct FocusChoosePanel: View {
             let names = query.isEmpty && companions != nil
                 ? matches.filter { focus.selected.contains($0.id) || companions?.contains($0.id) == true }
                 : matches
-            if query.isEmpty, let companions {
+            if query.isEmpty, let companions, !companions.isEmpty || focus.selected.count == 1 {
                 Text(companions.isEmpty ? "Ninguém com foto em comum nesta rede" : "Pessoas com fotos em comum")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Elo.cream.opacity(0.8))

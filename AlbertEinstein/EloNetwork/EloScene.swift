@@ -49,14 +49,15 @@ nonisolated struct MemoryLink {
     var growth: Float
     let growthTime: Float
 
-    init(a: Int, b: Int, kind: LinkKind, strength: Float = 1, bend: Float = Float.random(in: -1...1), growth: Float = 0) {
+    init(a: Int, b: Int, kind: LinkKind, strength: Float = 1, bend: Float = Float.random(in: -1...1),
+         growth: Float = 0, growthTime: Float? = nil) {
         self.a = a
         self.b = b
         self.kind = kind
         self.strength = strength
         self.bend = bend
         self.growth = growth
-        self.growthTime = Float.random(in: 1.2...2.6)
+        self.growthTime = growthTime ?? Float.random(in: 1.2...2.6)
     }
 }
 
@@ -77,7 +78,7 @@ nonisolated final class MemoryNode: Identifiable {
     /// Quanto da hifa de entrada já cresceu (0...1).
     var growth: Float
     /// Quanto tempo esta hifa leva para crescer (sorteado: umas brotam rápido, outras devagar).
-    let growthTime: Float = Float.random(in: 0.9...2.8)
+    let growthTime: Float
     /// Aparição da foto (0...1), começa quando a hifa está quase chegando.
     var appear: Float = 0
     /// Foto ainda escondida: só nasce depois de a rede ser organizada (infinito = aguardando).
@@ -100,7 +101,8 @@ nonisolated final class MemoryNode: Identifiable {
     var hideTarget: Float = 0
 
     init(id: Int, parent: Int?, photoID: String? = nil, depth: Int, pos: SIMD2<Float>,
-         isCore: Bool = false, restLength: Float? = nil, bend: Float? = nil, radius: Float? = nil) {
+         isCore: Bool = false, restLength: Float? = nil, bend: Float? = nil, radius: Float? = nil,
+         growthTime: Float? = nil) {
         self.id = id
         self.parent = parent
         self.isCore = isCore
@@ -112,6 +114,7 @@ nonisolated final class MemoryNode: Identifiable {
         self.restLength = restLength ?? (parent == nil ? 0 : Float.random(in: 95...260))
         self.bend = bend ?? Float.random(in: -1...1)
         self.growth = parent == nil ? 1 : 0
+        self.growthTime = growthTime ?? Float.random(in: 0.9...2.8)
     }
 }
 
@@ -227,19 +230,6 @@ nonisolated final class MemoryScene {
         for n in nodes { n.children.removeAll { $0 >= nodeCount } }
         if let s = selectedID, s >= nodeCount { selectedID = nil }
         invalidateRealLinks()
-    }
-
-    /// Assenta o layout de uma vez (sem animação), antes de a rede nascer.
-    func settle(steps: Int = 260) {
-        guard nodes.count > 1 else { return }
-        var P = nodes.map(\.pos)
-        let radius = nodes.map(\.radius)
-        let rest = nodes.map { $0.restLength * 1 }
-        let movable = nodes.map { !$0.pinned }
-        for _ in 0..<steps {
-            Self.relaxStep(&P, radius: radius, rest: rest, movable: movable, links: links, hasCore: hasCore, dt: 1.0 / 30)
-        }
-        for n in nodes { n.pos = P[n.id] }
     }
 
     private var realLinkCache: [Int] = []
@@ -702,7 +692,7 @@ nonisolated final class MemoryScene {
         return speed
     }
 
-    /// Um passo do layout sobre arrays (sem ARC nem objetos): serve ao quadro e ao assentamento.
+    /// Um passo do layout sobre arrays (sem ARC nem objetos).
     @discardableResult
     private static func relaxStep(_ P: inout [SIMD2<Float>], radius: [Float], rest: [Float], movable: [Bool],
                                   links: [MemoryLink], hasCore: Bool, dt: Float) -> Float {
@@ -768,12 +758,14 @@ nonisolated final class MemoryScene {
         guard autoFit, !nodes.isEmpty else { return }
         var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
         var hi = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
-        for n in nodes {
+        for n in nodes where n.hideTarget < 1 && (anchorCore || !n.isCore) {
             let r = n.radius + 60
-            lo = simd_min(lo, n.pos - r)
-            hi = simd_max(hi, n.pos + r)
+            let position = n.target ?? n.pos
+            lo = simd_min(lo, position - r)
+            hi = simd_max(hi, position + r)
         }
         let size = hi - lo
+        guard size.x > 0, size.y > 0 else { return }
         let availW = max(viewSize.x - 32 - insetRight, 100)
         let sideOffset = insetRight / 2     // centro do espaço livre: à esquerda do meio da tela
         let availH = max(viewSize.y - insetTop - insetBottom, 100)
@@ -800,7 +792,7 @@ nonisolated final class MemoryScene {
             targetCam = center - screenOffset / targetZoom
         }
 
-        let k = snapFit ? 1 : 1 - exp(-dt * 3.2)
+        let k = snapFit ? 1 : 1 - exp(-dt * (anchorCore ? 3.2 : 4.8))
         snapFit = false
         zoom += (targetZoom - zoom) * k
         cam += (targetCam - cam) * k
@@ -816,8 +808,9 @@ nonisolated final class MemoryScene {
         h.combine(Int((zoom * 500).rounded()))
         h.combine(viewSize.x)
         h.combine(viewSize.y)
-        for n in nodes {
+        for n in nodes where n.hide < 1 {
             let p = screenPoint(n.pos)
+            h.combine(n.id)
             h.combine(Int((p.x * 2).rounded()))
             h.combine(Int((p.y * 2).rounded()))
             h.combine(Int(n.appear * 100))
