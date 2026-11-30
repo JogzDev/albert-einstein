@@ -9,6 +9,8 @@ final class EloNetworkStage: NSObject {
     private static let groundWidth: CGFloat = 2400
     /// Diâmetro da copa em unidades da rede.
     private static let treeSize: Float = 108
+    // Brilho e partículas são amostrados linearmente pelo chão. Os rostos ficam no SwiftUI.
+    private static let maximumEffectScale: CGFloat = 1.5
 
     /// Desenha a textura da rede na thread de desenho do SceneKit.
     let drawer = EloNetworkDrawer()
@@ -140,7 +142,7 @@ final class EloNetworkStage: NSObject {
     private func prepareMaterials() {
         guard let view, let device = view.device, view.bounds.width > 1 else { return }
         if ground == nil { buildGround() }
-        let scale = min(view.contentScaleFactor, 2)
+        let scale = min(view.contentScaleFactor, Self.maximumEffectScale)
         drawer.prepare(device: device, width: Int(view.bounds.width * scale), height: Int(view.bounds.height * scale))
         guard let textures = drawer.textures else { return }
 
@@ -264,7 +266,7 @@ final class EloNetworkStage: NSObject {
     @objc private func tick() {
         guard let view, let network else { return }
         drawer.step(viewSize: SIMD2(Float(view.bounds.width), Float(view.bounds.height)),
-                    pixelScale: Float(min(view.contentScaleFactor, 2)))
+                    pixelScale: Float(min(view.contentScaleFactor, Self.maximumEffectScale)))
         applyTreeAlpha(network.treeAlpha)
 
         // a camada de bolinhas e fotos só é avisada quando o desenho dela muda
@@ -274,7 +276,10 @@ final class EloNetworkStage: NSObject {
 
         // parada e sem gesto por meio segundo: menos quadros (as partículas são lentas)
         let clock = CACurrentMediaTime()
-        let moved = lastView.map { $0.cam != network.cam || $0.zoom != network.zoom } ?? true
+        let moved = lastView.map {
+            simd_distance_squared($0.cam, network.cam) * network.zoom * network.zoom > 0.25 * 0.25 ||
+                abs($0.zoom - network.zoom) > 0.0005
+        } ?? true
         lastView = (network.cam, network.zoom)
         if moved || !network.isResting { stillSince = clock }
         setFrameRate(clock - stillSince > 0.5 ? 20 : 30)
@@ -297,8 +302,9 @@ final class EloNetworkStage: NSObject {
         var up = cameraNode.simdWorldUp; up.y = 0
         guard simd_length(right) > 0.01, simd_length(up) > 0.01 else { return }
         let move = (simd_normalize(right) * offset.x - simd_normalize(up) * offset.y) * (distance / focal)
-        pivot.simdPosition = center - move
-        cameraNode.position = SCNVector3(0, 0, distance)
+        let position = center - move
+        if pivot.simdPosition != position { pivot.simdPosition = position }
+        if abs(cameraNode.simdPosition.z - distance) > 0.002 { cameraNode.position = SCNVector3(0, 0, distance) }
     }
 
     // MARK: Árvore transparente no foco

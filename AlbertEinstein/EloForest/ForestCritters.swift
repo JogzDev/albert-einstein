@@ -46,6 +46,7 @@ final class ForestCritters {
     private var butterflies: [Critter] = []
     private var fireflies: [Critter] = []
     private var perch: Perch?
+    private var scale: Float = 1
     private var night = false
     private var now: Float = 0
     /// Reduzir Movimento: sem voo; os bichos aparecem já no lugar.
@@ -73,7 +74,10 @@ final class ForestCritters {
 
     /// Árvore em foco (nil: voltam a passear).
     func gather(at next: Perch?, size: Float = 1) {
-        for c in butterflies + fireflies { c.node.simdScale = SIMD3(repeating: size) }
+        if size != scale {
+            scale = size
+            for c in butterflies + fireflies { c.node.simdScale = SIMD3(repeating: size) }
+        }
         guard next != perch else { return }
         perch = next
         depart(night ? fireflies : butterflies)

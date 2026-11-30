@@ -84,6 +84,7 @@ private struct EloNodes: View, Equatable {
                                    // de longe os nomes se atropelam: fica o de quem foi tocado
                                    named: !crowded || scene.zoom >= 0.45 || scene.selectedID == n.id,
                                    checkmark: choosing && chosen.contains(p.id))
+                            .equatable()
                             .onTapGesture { tap(n, p) }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(p.name)
@@ -97,6 +98,7 @@ private struct EloNodes: View, Equatable {
                                 PhotoChip(id: id, date: focus.photoAt[n.id]?.date, faces: focus.photoFaces[id] ?? [],
                                           node: n.id, zoom: scene.zoom,
                                           highlighted: highlight != nil && !dim)
+                                    .equatable()
                             }
                         }
                             .onTapGesture {
@@ -183,7 +185,7 @@ private struct EloNodes: View, Equatable {
 // MARK: - Pessoa
 
 /// Pessoa: uma bola brilhante com as iniciais e o nome embaixo.
-struct PersonBall: View {
+struct PersonBall: View, Equatable {
     let person: FocusPerson
     var face: FocusFace? = nil
     let zoom: Float
@@ -335,7 +337,7 @@ private struct PhotoDot: View {
 // MARK: - Foto
 
 /// Foto na rede: uma polaroid pequena, com o recorte em torno dos rostos.
-private struct PhotoChip: View {
+private struct PhotoChip: View, Equatable {
     let id: String
     let date: Date?
     let faces: [CGRect]

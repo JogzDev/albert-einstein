@@ -50,6 +50,12 @@ struct FusionAlbumPreview: View {
         let retry: Int
     }
 
+    private struct FocusSnapshot {
+        var data = FocusData()
+        var faces: [String: FocusFace] = [:]
+        var photoFaces: [String: [CGRect]] = [:]
+    }
+
     private enum Panel: String, Identifiable {
         case photos, faces, search
         var id: Self { self }
@@ -63,13 +69,13 @@ struct FusionAlbumPreview: View {
     private var landscape: Bool { verticalSize == .compact }
 
     var body: some View {
-        let graph = FusionAlbumActions.graph(for: album)
         let photos = album.orderedPhotos
-        let focusedPhotos = graph.focusedPhotos(for: selected)
+        let graph = elo == nil ? FusionAlbumActions.graph(for: album) : nil
+        let focusedPhotos = graph?.focusedPhotos(for: selected) ?? []
         let inFocus = showingConnections && !focusedPhotos.isEmpty
         let request = AnalysisRequest(ids: photos.map(\.localIdentifier), retry: analysisRetry)
 
-        let data = focusData(photos)
+        let snapshot = elo.map { _ in focusSnapshot(photos) }
 
         ZStack {
         if let elo, !showingLibrary {
@@ -82,13 +88,13 @@ struct FusionAlbumPreview: View {
             .ignoresSafeArea()
         }
         VStack(spacing: 0) {
-            header(canSearch: elo == nil && !inFocus && !graph.photoIDsByPerson.isEmpty)
+            header(canSearch: !inFocus && graph?.photoIDsByPerson.isEmpty == false)
                 .zIndex(1)
             if let elo, !showingLibrary {
                 eloArea(elo)
             } else if showingLibrary {
                 library(photos)
-            } else {
+            } else if let graph {
                 FusionNetworkPreview(
                     photos: photos, personOrder: album.personOrder, graph: graph, growing: inFocus ? nil : growing,
                     selected: selected, isVisible: !obscured, showsForest: showsForest,
@@ -120,20 +126,23 @@ struct FusionAlbumPreview: View {
         .background {
             if showingLibrary || !showsForest || (inFocus && elo == nil) { BotanicalPaper().ignoresSafeArea() }
         }
-        .onChange(of: data, initial: true) { elo?.show(data) }
-        .onChange(of: focusFaces(photos), initial: true) { _, faces in elo?.faces = faces }
-        .onChange(of: photoFaces(photos), initial: true) { _, faces in elo?.photoFaces = faces }
+        .onChange(of: snapshot?.data, initial: true) { _, data in
+            if let data { elo?.show(data) }
+        }
+        .onChange(of: snapshot?.faces, initial: true) { _, faces in elo?.faces = faces ?? [:] }
+        .onChange(of: snapshot?.photoFaces, initial: true) { _, faces in elo?.photoFaces = faces ?? [:] }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $panel, onDismiss: playPendingGrowth) { route in
-            if route == .search {
+            if route == .search, let graph {
                 AlbumPersonSearch(people: people.filter { graph.photoIDsByPerson[$0.id.uuidString] != nil }) { person in
                     locatedPerson = person.id.uuidString
                     panel = nil
                 }
             } else {
+                let before = graph ?? FusionAlbumActions.graph(for: album)
                 AlbumAddition(album: album, searchName: selected.count == 1 ? nameOfSelection : nil,
                               startsWithPeople: route == .faces) { person in
-                    if let person { didName(person, before: graph) }
+                    if let person { didName(person, before: before) }
                     else { undoNotice = UUID() }
                 }
             }
@@ -147,7 +156,8 @@ struct FusionAlbumPreview: View {
                             polaroid: true, select: { _ in }, close: close)
             }
         }
-        .onChange(of: graph.photoIDsByPerson) {
+        .onChange(of: graph?.photoIDsByPerson) {
+            guard let graph else { return }
             selected = selected.reduce(into: []) { current, id in
                 current = graph.selection(current, toggling: id)
             }
@@ -164,7 +174,7 @@ struct FusionAlbumPreview: View {
             try? await Task.sleep(for: .seconds(2.7))
             if !Task.isCancelled { incompatibleTap = nil }
         }
-        .task(id: request) { await analyze() }
+        .task(id: request, priority: .utility) { await analyze() }
         #if DEBUG && targetEnvironment(simulator)
         .task(id: unnamedCount) {
             let defaults = UserDefaults.standard
@@ -174,7 +184,8 @@ struct FusionAlbumPreview: View {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
             replayedDemo = true
-            if let person = actions.name(ask.faces, as: "Ana", in: album) { didName(person, before: graph) }
+            let before = graph ?? FusionAlbumActions.graph(for: album)
+            if let person = actions.name(ask.faces, as: "Ana", in: album) { didName(person, before: before) }
         }
         .task {
             guard !ranPresentationDemo else { return }
@@ -182,13 +193,17 @@ struct FusionAlbumPreview: View {
             let defaults = UserDefaults.standard
             guard defaults.bool(forKey: "demoAlbumNaming") else { return }
             if defaults.bool(forKey: "demoAlbumPicker") { panel = .photos }
-            if defaults.bool(forKey: "demoForestFocus"), let id = album.personOrder.first(where: graph.nodeIDs.contains) {
+            let selectsPerson = defaults.bool(forKey: "demoForestFocus")
+            let opensPhoto = defaults.bool(forKey: "demoAlbumFocus")
+            guard selectsPerson || opensPhoto else { return }
+            let demoGraph = graph ?? FusionAlbumActions.graph(for: album)
+            if selectsPerson, let id = album.personOrder.first(where: demoGraph.nodeIDs.contains) {
                 try? await Task.sleep(for: .milliseconds(1_250))
                 if !Task.isCancelled { selected = [id] }
             }
-            if defaults.bool(forKey: "demoAlbumFocus") {
+            if opensPhoto {
                 try? await Task.sleep(for: .milliseconds(550))
-                let selection = graph.photoIDs(containingAll: selected)
+                let selection = demoGraph.photoIDs(containingAll: selected)
                 let visible = album.orderedPhotos.filter { selection?.contains($0.localIdentifier) ?? true }
                 if !Task.isCancelled, let photo = visible.first { open(photo, in: visible) }
             }
@@ -219,45 +234,42 @@ struct FusionAlbumPreview: View {
         }
     }
 
-    /// Onde estão os rostos de cada foto, para o recorte das polaroids.
-    private func photoFaces(_ photos: [Photo]) -> [String: [CGRect]] {
-        guard elo != nil else { return [:] }
-        return Dictionary(photos.map { photo in
-            (photo.localIdentifier, photo.faces.filter { !$0.isDeleted }.map(\.box))
-        }, uniquingKeysWith: { a, _ in a })
-    }
-
-    /// Como na rede anterior: o maior rosto de cada pessoa entre as fotos desta rede.
-    private func focusFaces(_ photos: [Photo]) -> [String: FocusFace] {
-        guard elo != nil else { return [:] }
-        let faces = photos.flatMap(\.faces).filter { !$0.isDeleted && $0.person != nil && $0.photo != nil }
-        return Dictionary(grouping: faces) { $0.person?.id.uuidString ?? "" }.compactMapValues { group in
-            group.max { $0.width * $0.height < $1.width * $1.height }.flatMap { face in
-                face.photo.map { FocusFace(photoID: $0.localIdentifier, box: face.box) }
-            }
-        }
-    }
-
-    /// Quem aparece em cada foto vem dos rostos nomeados; foto sem ninguém nomeado fica fora da rede.
-    private func focusData(_ photos: [Photo]) -> FocusData {
-        guard elo != nil else { return FocusData() }
+    /// Lê os rostos uma vez para montar os vínculos, os recortes e a imagem de cada pessoa.
+    private func focusSnapshot(_ photos: [Photo]) -> FocusSnapshot {
+        var snapshot = FocusSnapshot()
         var names: [String: String] = [:]
         var counts: [String: Int] = [:]
-        let members: [FocusPhoto] = photos.compactMap { photo in
-            var ids: [String] = []
-            for person in photo.faces.filter({ !$0.isDeleted }).compactMap(\.person) {
+        var largest: [String: Double] = [:]
+        var members: [FocusPhoto] = []
+        for photo in photos {
+            let photoID = photo.localIdentifier
+            var ids = Set<String>()
+            var boxes: [CGRect] = []
+            for face in photo.faces where !face.isDeleted {
+                let box = face.box
+                boxes.append(box)
+                guard let person = face.person else { continue }
                 let id = person.id.uuidString
-                guard !ids.contains(id) else { continue }
-                ids.append(id)
-                names[id] = person.isOwner ? String(localized: "Eu") : person.name
-                counts[id, default: 0] += 1
+                if ids.insert(id).inserted {
+                    names[id] = person.isOwner ? String(localized: "Eu") : person.name
+                    counts[id, default: 0] += 1
+                }
+                let area = face.width * face.height
+                if area > largest[id, default: -.infinity], let reference = face.photo {
+                    largest[id] = area
+                    snapshot.faces[id] = FocusFace(photoID: reference.localIdentifier, box: box)
+                }
             }
-            return ids.isEmpty ? nil : FocusPhoto(id: photo.localIdentifier, people: ids.sorted(), date: photo.date)
+            if snapshot.photoFaces[photoID] == nil { snapshot.photoFaces[photoID] = boxes }
+            if !ids.isEmpty {
+                members.append(FocusPhoto(id: photoID, people: ids.sorted(), date: photo.date))
+            }
         }
         let saved = album.personOrder.filter { names[$0] != nil }
-        let order = (saved + names.keys.filter { !saved.contains($0) }.sorted()).prefix(FocusPeople.maxPeople)
+        let savedIDs = Set(saved)
+        let order = (saved + names.keys.filter { !savedIDs.contains($0) }.sorted()).prefix(FocusPeople.maxPeople)
         let kept = Set(order)
-        return FocusData(
+        snapshot.data = FocusData(
             people: order.enumerated().map { index, id in
                 FocusPerson(id: id, name: names[id] ?? "", colorHex: FocusPeople.palette[index % FocusPeople.palette.count],
                             weight: counts[id] ?? 0)
@@ -266,6 +278,7 @@ struct FusionAlbumPreview: View {
                 let ids = member.people.filter(kept.contains)
                 return ids.isEmpty ? nil : FocusPhoto(id: member.id, people: ids, date: member.date)
             })
+        return snapshot
     }
 
     /// A lupa, as pessoas escolhidas e o botão das fotos ficam no pé da rede.

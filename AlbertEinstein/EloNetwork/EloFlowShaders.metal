@@ -571,6 +571,18 @@ fragment float4 elo_blurFragment(FSOut in [[stage_in]],
                              constant float2 &stepv [[buffer(0)]])
 {
     constexpr sampler smp(filter::linear, address::clamp_to_edge);
+    if (stepv.x != 0.0 && stepv.y != 0.0) {
+        // Nos halos distantes, aproxima o desfoque nas duas direções durante a redução de tamanho.
+        const float2 offset = stepv * float2(2.3, 4.6);
+        float3 sum = float3(0.0);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                const float weight = (x == 0 ? 0.5 : 0.25) * (y == 0 ? 0.5 : 0.25);
+                sum += src.sample(smp, in.uv + float2(x, y) * offset).rgb * weight;
+            }
+        }
+        return float4(sum, 1.0);
+    }
     const float off[3] = {0.0, 1.3846153846, 3.2307692308};
     const float wgt[3] = {0.2270270270, 0.3162162162, 0.0702702703};
     float3 c = src.sample(smp, in.uv).rgb * wgt[0];

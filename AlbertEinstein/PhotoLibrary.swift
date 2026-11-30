@@ -124,9 +124,11 @@ enum PhotoLibrary {
         case timedNetwork
     }
 
+    @concurrent
     nonisolated static func image(
         for localIdentifier: String, size: CGSize, contentMode: PHImageContentMode, read: ImageRead = .standard
     ) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
         let stream = requestedImages(for: localIdentifier, size: size, contentMode: contentMode,
                                      deliveryMode: .highQualityFormat, isNetworkAccessAllowed: read != .local)
         if read == .standard { return await stream.first { _ in true } }
@@ -159,6 +161,7 @@ enum PhotoLibrary {
     }
 
     /// A square-ish crop around a face box (normalized, lower-left origin), with some margin.
+    @concurrent
     nonisolated static func faceCrop(for localIdentifier: String, box: CGRect) async -> UIImage? {
         guard let image = await uprightImage(for: localIdentifier, maxSide: 800) else { return nil }
         let w = CGFloat(image.width), h = CGFloat(image.height)

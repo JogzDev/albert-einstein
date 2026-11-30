@@ -18,7 +18,6 @@ nonisolated final class EloFlowRenderer {
 
     private let computePSO: MTLComputePipelineState
     private let particlePSO: MTLRenderPipelineState
-    private let glowPSO: MTLRenderPipelineState
     private let blurPSO: MTLRenderPipelineState
     private let compositePSO: MTLRenderPipelineState
     private let branchLightPSO: MTLRenderPipelineState
@@ -41,10 +40,26 @@ nonisolated final class EloFlowRenderer {
     private var nodeBuffers: [MTLBuffer] = []
     private var childBuffers: [MTLBuffer] = []
 
-    // alvos internos: cena (resolução cheia) + 3 níveis de bloom (1/3, 1/6, 1/12), ping-pong H/V
-    private var sceneTex: MTLTexture?
-    private var bloomA: [MTLTexture] = []
-    private var bloomB: [MTLTexture] = []
+    private struct RenderTarget {
+        let texture: MTLTexture
+        let pass: MTLRenderPassDescriptor
+
+        init(_ texture: MTLTexture, clears: Bool = false) {
+            self.texture = texture
+            pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = clears ? .clear : .dontCare
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+        }
+    }
+
+    // A cena, os três halos e seus descritores são reutilizados a cada quadro.
+    private var sceneTarget: RenderTarget?
+    private var bloomScratch: RenderTarget?
+    private var bloom: [RenderTarget] = []
+    private var outputTarget: RenderTarget?
+    private var trailTarget: RenderTarget?
 
     // Travessia do grafo (distâncias à raiz e ligações que saem de cada nó): depende da
     // topologia, não do quadro. Refazê-la 60x por segundo era puro desperdício em redes grandes.
@@ -77,7 +92,6 @@ nonisolated final class EloFlowRenderer {
 
         computePSO = pipelines.compute
         particlePSO = pipelines.particle
-        glowPSO = pipelines.glow
         blurPSO = pipelines.blur
         compositePSO = pipelines.composite
         branchLightPSO = pipelines.branchLight
@@ -115,22 +129,23 @@ nonisolated final class EloFlowRenderer {
         return device.makeTexture(descriptor: d)
     }
 
-    private func rebuildTargets(width: Int, height: Int) -> Bool {
-        guard width > 1, height > 1, let target = makeTarget(width, height) else { return false }
-        var nextA: [MTLTexture] = []
-        var nextB: [MTLTexture] = []
+    private func rebuildTargets(output: MTLTexture, trail: MTLTexture) -> Bool {
+        let (width, height) = (output.width, output.height)
+        guard width > 1, height > 1, let target = makeTarget(width, height),
+              let scratch = makeTarget(width / 3, height / 3) else { return false }
+        var nextBloom: [RenderTarget] = []
         var w = width, h = height
-        for i in 0..<3 {
-            let f = i == 0 ? 3 : 2
+        for f in [3, 2, 2] {
             w = max(w / f, 1)
             h = max(h / f, 1)
-            guard let a = makeTarget(w, h), let b = makeTarget(w, h) else { return false }
-            nextA.append(a)
-            nextB.append(b)
+            guard let texture = makeTarget(w, h) else { return false }
+            nextBloom.append(RenderTarget(texture))
         }
-        sceneTex = target
-        bloomA = nextA
-        bloomB = nextB
+        sceneTarget = RenderTarget(target, clears: true)
+        bloomScratch = RenderTarget(scratch)
+        bloom = nextBloom
+        outputTarget = RenderTarget(output)
+        trailTarget = RenderTarget(trail, clears: true)
         return true
     }
 
@@ -202,10 +217,10 @@ nonisolated final class EloFlowRenderer {
         guard let cb = queue.makeCommandBuffer() else { release(); return }
         cb.addCompletedHandler { _ in release() }
 
-        if sceneTex?.width != output.width || sceneTex?.height != output.height {
-            guard rebuildTargets(width: output.width, height: output.height) else { cb.commit(); return }
+        if outputTarget?.texture !== output || trailTarget?.texture !== trail {
+            guard rebuildTargets(output: output, trail: trail) else { cb.commit(); return }
         }
-        guard let sceneTex else { cb.commit(); return }
+        guard let sceneTarget, let bloomScratch, let outputTarget, let trailTarget else { cb.commit(); return }
         var u = f.u
         let slot = f.slot
 
@@ -227,12 +242,7 @@ nonisolated final class EloFlowRenderer {
         }
 
         // --- cena (aditiva, HDR) ---
-        let scenePass = MTLRenderPassDescriptor()
-        scenePass.colorAttachments[0].texture = sceneTex
-        scenePass.colorAttachments[0].loadAction = .clear
-        scenePass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        scenePass.colorAttachments[0].storeAction = .store
-        if let re = cb.makeRenderCommandEncoder(descriptor: scenePass) {
+        if let re = cb.makeRenderCommandEncoder(descriptor: sceneTarget.pass) {
             if f.active > 0 {
                 re.setRenderPipelineState(particlePSO)
                 re.setVertexBytes(&u, length: MemoryLayout<EloFlowUniforms>.stride, index: 0)
@@ -242,25 +252,19 @@ nonisolated final class EloFlowRenderer {
             re.endEncoding()
         }
 
-        // --- bloom: 3 níveis, cada um com blur horizontal + vertical ---
-        var source: MTLTexture = sceneTex
-        for level in 0..<bloomA.count {
-            blur(cb, from: source, to: bloomA[level], horizontal: true)
-            blur(cb, from: bloomA[level], to: bloomB[level], horizontal: false)
-            source = bloomB[level]
-        }
+        // O halo mais nítido mantém dois passes. Os níveis suaves recebem uma imagem já borrada.
+        blur(cb, from: sceneTarget.texture, to: bloomScratch, direction: SIMD2(1, 0))
+        blur(cb, from: bloomScratch.texture, to: bloom[0], direction: SIMD2(0, 1))
+        blur(cb, from: bloom[0].texture, to: bloom[1], direction: SIMD2(1, 1))
+        blur(cb, from: bloom[1].texture, to: bloom[2], direction: SIMD2(1, 1))
 
         // --- composição na textura da rede ---
-        let outPass = MTLRenderPassDescriptor()
-        outPass.colorAttachments[0].texture = output
-        outPass.colorAttachments[0].loadAction = .dontCare
-        outPass.colorAttachments[0].storeAction = .store
-        if bloomB.count == 3, let re = cb.makeRenderCommandEncoder(descriptor: outPass) {
+        if let re = cb.makeRenderCommandEncoder(descriptor: outputTarget.pass) {
             re.setRenderPipelineState(compositePSO)
-            re.setFragmentTexture(sceneTex, index: 0)
-            re.setFragmentTexture(bloomB[0], index: 1)
-            re.setFragmentTexture(bloomB[1], index: 2)
-            re.setFragmentTexture(bloomB[2], index: 3)
+            re.setFragmentTexture(sceneTarget.texture, index: 0)
+            re.setFragmentTexture(bloom[0].texture, index: 1)
+            re.setFragmentTexture(bloom[1].texture, index: 2)
+            re.setFragmentTexture(bloom[2].texture, index: 3)
             re.setFragmentBytes(&u, length: MemoryLayout<EloFlowUniforms>.stride, index: 0)
             re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             re.endEncoding()
@@ -268,12 +272,7 @@ nonisolated final class EloFlowRenderer {
 
         // --- luz dos ramos: faixas ao longo de cada ramo (sem bola de luz nas fotos).
         // É a luz que a grama recebe (só onde a rede passa), refeita a cada quadro. ---
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = trail
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
-        if let re = cb.makeRenderCommandEncoder(descriptor: pass) {
+        if let re = cb.makeRenderCommandEncoder(descriptor: trailTarget.pass) {
             if f.edges > 0 {
                 re.setRenderPipelineState(branchLightPSO)
                 re.setVertexBytes(&u, length: MemoryLayout<EloFlowUniforms>.stride, index: 0)
@@ -287,15 +286,9 @@ nonisolated final class EloFlowRenderer {
         cb.commit()
     }
 
-    private func blur(_ cb: MTLCommandBuffer, from src: MTLTexture, to dst: MTLTexture, horizontal: Bool) {
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = dst
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        guard let re = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
-        var step = horizontal
-            ? SIMD2<Float>(2.0 / Float(src.width), 0)
-            : SIMD2<Float>(0, 2.0 / Float(src.height))
+    private func blur(_ cb: MTLCommandBuffer, from src: MTLTexture, to dst: RenderTarget, direction: SIMD2<Float>) {
+        guard let re = cb.makeRenderCommandEncoder(descriptor: dst.pass) else { return }
+        var step = direction * 2 / SIMD2(Float(src.width), Float(src.height))
         re.setRenderPipelineState(blurPSO)
         re.setFragmentTexture(src, index: 0)
         re.setFragmentBytes(&step, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)

@@ -6,7 +6,6 @@ import QuartzCore
 nonisolated struct EloFlowPipelines {
     let compute: MTLComputePipelineState
     let particle: MTLRenderPipelineState
-    let glow: MTLRenderPipelineState
     let blur: MTLRenderPipelineState
     let composite: MTLRenderPipelineState
     /// Luz dos ramos (faixas largas ao longo de cada ramo), para acender a grama.
@@ -39,7 +38,6 @@ nonisolated struct EloFlowPipelines {
         return EloFlowPipelines(
             compute: try device.makeComputePipelineState(function: fn),
             particle: try make("elo_particleVertex", "elo_particleFragment", hdrFormat, additive: true),
-            glow: try make("elo_glowVertex", "elo_glowFragment", hdrFormat, additive: true),
             blur: try make("elo_fsVertex", "elo_blurFragment", hdrFormat, additive: false),
             composite: try make("elo_fsVertex", "elo_compositeFragment", screenFormat, additive: false),
             branchLight: try make("elo_branchLightVertex", "elo_branchLightFragment", hdrFormat, additive: true))

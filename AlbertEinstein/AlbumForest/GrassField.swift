@@ -176,9 +176,11 @@ enum GrassField {
         let variants: [SCNGeometry] = data.variants.compactMap { lods in
             guard let first = lods.first else { return nil }
             let g = geometry(first, mat)
-            g.levelsOfDetail = zip(lods.dropFirst(), [11, 22] as [CGFloat]).map {
+            let bladeDetails = zip(lods.dropFirst(), [11, 22] as [CGFloat]).map {
                 SCNLevelOfDetail(geometry: geometry($0.0, mat), worldSpaceDistance: $0.1)
             }
+            // De longe, o chão já tem a textura da grama. Dispensa as lâminas 3D na vista aérea.
+            g.levelsOfDetail = bladeDetails + [SCNLevelOfDetail(geometry: nil, worldSpaceDistance: 72)]
             return g
         }
         guard !variants.isEmpty else { return root }
