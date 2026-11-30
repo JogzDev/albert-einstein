@@ -1,4 +1,3 @@
-#if DEBUG
 import CoreMotion
 
 /// Mede o quanto o celular está sendo balançado: energia de 0 a 1 que sobe com o
@@ -43,4 +42,3 @@ nonisolated final class ShakeMonitor: @unchecked Sendable {
         return min(energy, 1)
     }
 }
-#endif

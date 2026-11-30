@@ -1,4 +1,3 @@
-#if DEBUG
 import AVFoundation
 import Foundation
 
@@ -308,4 +307,3 @@ nonisolated final class SoundScape: @unchecked Sendable {
         }
     }
 }
-#endif

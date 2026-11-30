@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import RedeKit
 import SwiftData
@@ -158,4 +157,3 @@ enum AlbumDiscoveries {
         return a.card.id < b.card.id
     }
 }
-#endif

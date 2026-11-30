@@ -837,6 +837,12 @@
     "Pessoas" : {
 
     },
+    "Plantar primeira árvore" : {
+      "extractionState" : "manual"
+    },
+    "Plantar nova árvore" : {
+      "extractionState" : "manual"
+    },
     "Plantar" : {
       "localizations" : {
         "pt-BR" : {

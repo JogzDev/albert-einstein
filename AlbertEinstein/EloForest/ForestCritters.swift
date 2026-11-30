@@ -1,4 +1,3 @@
-#if DEBUG
 import SceneKit
 import UIKit
 import simd
@@ -285,4 +284,3 @@ final class ForestCritters {
         return m
     }
 }
-#endif

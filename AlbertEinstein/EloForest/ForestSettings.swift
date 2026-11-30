@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Ajustes do Elo, guardados no UserDefaults. Os valores são multiplicadores: 1 = padrão.
@@ -37,4 +36,3 @@ extension Color {
         return (c(r) << 16) | (c(g) << 8) | c(b)
     }
 }
-#endif

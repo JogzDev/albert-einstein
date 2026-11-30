@@ -1,4 +1,3 @@
-#if DEBUG
 // Motor físico da rede do Elo (layout, crescimento, desembaraço e câmera).
 import Foundation
 import CoreGraphics
@@ -872,4 +871,3 @@ nonisolated final class MemoryScene {
         return CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
     }
 }
-#endif

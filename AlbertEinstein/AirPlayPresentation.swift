@@ -1,4 +1,3 @@
-#if DEBUG
 import RedeKit
 import SwiftUI
 
@@ -181,4 +180,3 @@ final class AirPlayPresentation {
         select(nil)
     }
 }
-#endif

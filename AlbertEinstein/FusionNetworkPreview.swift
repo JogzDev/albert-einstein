@@ -1,4 +1,3 @@
-#if DEBUG
 import RedeKit
 import SwiftData
 import SwiftUI
@@ -392,4 +391,3 @@ private struct GrowingAlbumRoot: View {
             .onAppear { withAnimation(.easeOut(duration: 0.75)) { progress = 1 } }
     }
 }
-#endif

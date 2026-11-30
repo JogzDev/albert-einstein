@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 nonisolated struct ForestPlace: Equatable {
@@ -59,4 +58,3 @@ nonisolated struct ForestLight: Equatable {
         return Self(phase: hourAngle < 0 ? .dawn : .dusk, daylight: daylight, twilight: twilight)
     }
 }
-#endif

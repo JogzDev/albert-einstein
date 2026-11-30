@@ -8,7 +8,7 @@ struct PhotoViewer: View {
     let dates: [String: Date]
     let thumbnails: [String: UIImage]
     let polaroid: Bool
-    /// A tela cheia aberta a partir de uma polaroid: foto inteira, sem filtro.
+    /// A tela cheia aberta a partir de uma polaroid: foto inteira, com o enquadramento original.
     let original: Bool
     let select: (String) -> Void
     let close: () -> Void
@@ -19,7 +19,7 @@ struct PhotoViewer: View {
     @State private var currentID: String
     @State private var zoomed = false
     @State private var showingOriginal = false
-    /// A cópia filtrada da foto atual, para compartilhar.
+    /// O recorte da foto atual, para compartilhar.
     @State private var printed: (input: PrintInput, image: UIImage)?
     @State private var showingFaces = false
     @State private var images = PhotoViewerImages()
@@ -127,12 +127,8 @@ struct PhotoViewer: View {
             .padding(.vertical, 12)
         }
         .background {
-            #if DEBUG
             if polaroid { PolaroidGrassBackdrop().ignoresSafeArea() }
             else { Color.black.ignoresSafeArea() }
-            #else
-            Color.black.ignoresSafeArea()
-            #endif
         }
         .foregroundStyle(BotanicalStyle.ink)
         .tint(BotanicalStyle.ink)
@@ -142,7 +138,7 @@ struct PhotoViewer: View {
             guard !Task.isCancelled else { return }
             printed = nil
             guard polaroid, let currentImage else { return }
-            let result = await PolaroidFilter.print(currentImage, id: input.id, faces: input.faces)
+            let result = await PolaroidImages.prepare(currentImage, id: input.id, faces: input.faces)
             guard !Task.isCancelled else { return }
             printed = (input, result)
         }
@@ -409,17 +405,16 @@ private struct PrintInput: Equatable {
     }
 }
 
-/// A foto filtrada dentro da polaroid grande.
+/// The crop shown on a full-size polaroid.
 private struct PolaroidPrint: View {
     let id: String
     let image: UIImage?
     let faces: [CGRect]
-    @State private var printed: (input: PrintInput, image: UIImage)?
+    @State private var printed: UIImage?
 
     var body: some View {
         let input = PrintInput(id: id, image: image, faces: faces)
-        let ready = printed.flatMap { $0.input == input ? $0.image : nil }
-            ?? image.flatMap { PolaroidFilter.cached($0, id: id, faces: faces) }
+        let ready = image.flatMap { PolaroidImages.cached($0, id: id, faces: faces) ?? printed }
         Color.clear
             .overlay {
                 if let ready {
@@ -430,10 +425,13 @@ private struct PolaroidPrint: View {
             }
             .clipped()
             .task(id: input) {
-                guard let image else { return }
-                let result = await PolaroidFilter.print(image, id: input.id, faces: input.faces)
+                guard let image else {
+                    printed = nil
+                    return
+                }
+                let result = await PolaroidImages.prepare(image, id: input.id, faces: input.faces)
                 guard !Task.isCancelled else { return }
-                printed = (input, result)
+                printed = result
             }
     }
 }
@@ -450,7 +448,7 @@ private struct ViewerPolaroid<Content: View>: View {
     @State private var sweep: CGFloat = -0.9
 
     var body: some View {
-        Polaroid(width: width, toned: false,
+        Polaroid(width: width, glossy: true,
                  shine: (reduceMotion ? 0 : sweep) + tilt.width * 0.45 - tilt.height * 0.25) {
             content()
         } strip: {

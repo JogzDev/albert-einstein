@@ -1,4 +1,3 @@
-#if DEBUG
 import RedeKit
 import SwiftData
 import SwiftUI
@@ -31,10 +30,11 @@ struct FusionAlbumPreview: View {
     @State private var renameTarget: Person?
     @State private var analysisRun: UUID?
     @State private var analysisRetry = 0
+    @State private var analysisReport = FusionAlbumActions.AnalysisReport()
     @State private var rejectedPhotos = 0
     @Namespace private var photoTransition
 
-    #if targetEnvironment(simulator)
+    #if DEBUG && targetEnvironment(simulator)
     @State private var ranPresentationDemo = false
     @State private var replayedDemo = false
     #endif
@@ -163,7 +163,7 @@ struct FusionAlbumPreview: View {
             if !Task.isCancelled { incompatibleTap = nil }
         }
         .task(id: request) { await analyze() }
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         .task(id: unnamedCount) {
             let defaults = UserDefaults.standard
             guard defaults.bool(forKey: "demoAlbumNaming"), defaults.bool(forKey: "demoAlbumAnimation"),
@@ -399,17 +399,46 @@ struct FusionAlbumPreview: View {
     }
 
     @ViewBuilder private var analysisStatus: some View {
+        let total = album.photos.count
         let remaining = album.photos.count { $0.analysisVersion < FaceAnalyzer.analysisVersion }
-        if analysisRun != nil {
-            ProgressView("Analisando as fotos escolhidas").font(.footnote).padding(.vertical, 4)
+        if analysisRun != nil, remaining > 0 {
+            ProgressView(value: Double(total - remaining), total: Double(total)) {
+                Text("\(total - remaining) de \(total) fotos analisadas")
+            }
+            .tint(BotanicalStyle.accent)
+            .font(.footnote)
+            .padding(.vertical, 4)
         } else if remaining > 0 {
-            Button("Retomar análise das fotos", systemImage: "arrow.clockwise") { analysisRetry += 1 }
-                .buttonStyle(GlassButtonStyle())
+            pendingAnalysis(remaining)
         }
         if rejectedPhotos > 0 {
             Text("\(rejectedPhotos) fotos sem pessoas ficaram de fora.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    private func pendingAnalysis(_ remaining: Int) -> some View {
+        VStack(spacing: 6) {
+            Text("\(remaining) fotos aguardando análise")
+            switch analysisReport.modelError {
+            case .missing:
+                Text("Esta build precisa do AdaFace para analisar rostos.")
+            case .invalid:
+                Text("Falha ao carregar o modelo AdaFace.")
+            case nil:
+                if analysisReport.failed > 0 {
+                    Text("Houve uma falha ao analisar algumas fotos.")
+                } else if analysisReport.waitingForImage > 0 {
+                    if PhotoLibrary.canRead { Text("Abra as fotos na Galeria e tente de novo.") }
+                    else { Text("Permita o acesso às fotos em Ajustes.") }
+                }
+                Button("Retomar análise das fotos", systemImage: "arrow.clockwise") { analysisRetry += 1 }
+                    .buttonStyle(GlassButtonStyle())
+            }
+        }
+        .font(.footnote)
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 4)
     }
 
     private var nameOfSelection: String? {
@@ -421,10 +450,11 @@ struct FusionAlbumPreview: View {
         let run = UUID()
         analysisRun = run
         defer { if analysisRun == run { analysisRun = nil } }
-        guard let rejected = try? await actions.analyzePickedPhotos(in: album),
+        guard let report = try? await actions.analyzePickedPhotos(in: album),
               !Task.isCancelled, analysisRun == run else { return }
-        if rejected > 0 {
-            rejectedPhotos = rejected
+        analysisReport = report
+        if report.rejected > 0 {
+            rejectedPhotos = report.rejected
             undoNotice = UUID()
         }
     }
@@ -518,5 +548,3 @@ private struct AlbumPersonSearch: View {
         .presentationDetents([.medium, .large])
     }
 }
-
-#endif

@@ -1,4 +1,3 @@
-#if DEBUG
 import Metal
 import SceneKit
 import SwiftData
@@ -215,16 +214,37 @@ private enum TreePreview {
         return (scene, node)
     }
 
-    private static let device = MTLCreateSystemDefaultDevice()
 
-    static func snapshot(shape: TreeShape, colorHex: UInt32, date: Date, points: CGSize) -> UIImage? {
-        let (scene, camera) = makeScene(shape: shape, colorHex: colorHex, date: date,
-                                        aspect: points.width / points.height, spin: false)
-        let renderer = SCNRenderer(device: device, options: nil)
-        renderer.scene = scene
-        renderer.pointOfView = camera
-        return renderer.snapshot(atTime: 0, with: CGSize(width: points.width * 3, height: points.height * 3),
-                                 antialiasingMode: .multisampling4X)
+    private static let thumbnailQueue = DispatchQueue(label: "TreeThumbnails", qos: .userInitiated)
+    private static let thumbnails: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 24
+        return cache
+    }()
+
+    private nonisolated struct Snapshot: @unchecked Sendable {
+        let scene: SCNScene
+        let camera: SCNNode
+
+        func image() -> UIImage {
+            let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+            renderer.scene = scene
+            renderer.pointOfView = camera
+            return renderer.snapshot(atTime: 0, with: CGSize(width: 192, height: 192),
+                                     antialiasingMode: .multisampling2X)
+        }
+    }
+
+    static func snapshot(shape: TreeShape, colorHex: UInt32, date: Date) async -> UIImage {
+        let key = "\(shape.rawValue)-\(colorHex)-\(date.timeIntervalSinceReferenceDate)" as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        let (scene, camera) = makeScene(shape: shape, colorHex: colorHex, date: date, aspect: 1, spin: false)
+        let snapshot = Snapshot(scene: scene, camera: camera)
+        let image = await withCheckedContinuation { continuation in
+            thumbnailQueue.async { continuation.resume(returning: snapshot.image()) }
+        }
+        thumbnails.setObject(image, forKey: key)
+        return image
     }
 }
 
@@ -241,7 +261,7 @@ private struct TreeLive3D: UIViewRepresentable {
         let view = SCNView()
         view.backgroundColor = .clear
         view.isOpaque = false
-        view.antialiasingMode = .multisampling4X
+        view.antialiasingMode = .multisampling2X
         view.preferredFramesPerSecond = 30
         view.isUserInteractionEnabled = false
         return view
@@ -276,8 +296,9 @@ private struct TreeShapeThumb: View {
             // a grade monta uma árvore por vez, para a folha não travar (e espera a cor parar de mudar)
             let wait = 120 + (TreeShape.allCases.firstIndex(of: shape) ?? 0) * 70
             guard (try? await Task.sleep(for: .milliseconds(wait))) != nil else { return }
-            image = TreePreview.snapshot(shape: shape, colorHex: colorHex, date: date, points: CGSize(width: 96, height: 96))
+            let thumbnail = await TreePreview.snapshot(shape: shape, colorHex: colorHex, date: date)
+            guard !Task.isCancelled else { return }
+            image = thumbnail
         }
     }
 }
-#endif

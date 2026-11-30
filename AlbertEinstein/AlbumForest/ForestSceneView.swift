@@ -1,4 +1,3 @@
-#if DEBUG
 import SceneKit
 import SwiftData
 import SwiftUI
@@ -72,6 +71,11 @@ struct ForestTreeInfo: Equatable {
     }
 }
 
+struct ForestFrameRequest: Equatable {
+    let id = UUID()
+    var waitsForSelectedTree = false
+}
+
 /// The designers' SceneKit forest. Its camera tracks the SwiftUI network's hub when an album is open.
 struct ForestSceneView: UIViewRepresentable {
     let trees: [ForestTreeInfo]
@@ -89,6 +93,8 @@ struct ForestSceneView: UIViewRepresentable {
     let animates: Bool
     let onSelect: (PersistentIdentifier?) -> Void
     let onOpenPhoto: (ForestPhotoReference) -> Void
+    var frameRequest: ForestFrameRequest? = nil
+    var onFrameReady: @MainActor @Sendable (UUID) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.forestInstant) private var instant
@@ -104,9 +110,10 @@ struct ForestSceneView: UIViewRepresentable {
         coordinator.onSelect = onSelect
         coordinator.onOpenPhoto = onOpenPhoto
         // a rede é desenhada quadro a quadro: com ela aberta a cena não pode parar
-        let playback = animates && (!reduceMotion || network != nil)
+        let playback = animates && (!reduceMotion || network != nil || frameRequest != nil)
         if view.isPlaying != playback { view.isPlaying = playback }
         if view.rendersContinuously != playback { view.rendersContinuously = playback }
+        coordinator.setPlayback(playback)
         coordinator.sync(trees)
         coordinator.setEnvironment(light: light, weather: weather)
         coordinator.focus(selectedID)
@@ -115,11 +122,13 @@ struct ForestSceneView: UIViewRepresentable {
             coordinator.lastDropID = drop.id
             coordinator.drop(drop)
         }
+        coordinator.waitForFrames(frameRequest, selectedID: selectedID, onReady: onFrameReady)
     }
 
     static func dismantleUIView(_ view: SCNView, coordinator: ForestCoordinator) {
         view.isPlaying = false
         view.rendersContinuously = false
+        coordinator.stopRendering()
     }
 }
 
@@ -158,6 +167,7 @@ final class ForestCoordinator: NSObject {
     private var initialized = false
     private var ghostMats: [(SCNMaterial, SCNBlendMode, CGFloat, Bool)] = []
     private var stage: EloNetworkStage?
+    private var frameRequestID: UUID?
     private var networkLit = false
 
     private struct Environment: Equatable {
@@ -300,13 +310,13 @@ final class ForestCoordinator: NSObject {
         let plane = SCNPlane(width: 320, height: 320)
         let grass = SCNMaterial()
         grass.lightingModel = .lambert
-        grass.diffuse.contents = Self.grassTexture()
+        grass.diffuse.contents = Self.grassTexture
         grass.diffuse.wrapS = .repeat
         grass.diffuse.wrapT = .repeat
         grass.diffuse.contentsTransform = SCNMatrix4MakeScale(190, 190, 1)
         grass.diffuse.mipFilter = .linear
         // manchas grandes (mais claras / mais escuras) que quebram a repetição do ladrilho
-        grass.multiply.contents = Self.patchTexture()
+        grass.multiply.contents = Self.patchTexture
         grass.multiply.wrapS = .repeat
         grass.multiply.wrapT = .repeat
         grass.multiply.contentsTransform = SCNMatrix4MakeScale(7, 7, 1)
@@ -340,6 +350,33 @@ final class ForestCoordinator: NSObject {
                 self.scene.rootNode.addChildNode(GrassField.assemble(data))
             }
         }
+    }
+
+    func setPlayback(_ playing: Bool) {
+        stage?.setPlayback(playing)
+    }
+
+    func waitForFrames(_ request: ForestFrameRequest?, selectedID: PersistentIdentifier?,
+                       onReady: @escaping @MainActor @Sendable (UUID) -> Void) {
+        guard let stage, request?.id != frameRequestID else { return }
+        if request?.waitsForSelectedTree == true {
+            guard let selectedID, trees[selectedID] != nil else { return }
+        }
+        frameRequestID = request?.id
+        guard let request else {
+            stage.drawer.clearFrameCallback()
+            return
+        }
+        let id = request.id
+        // Leave room for the frames already queued by the renderer when the scene changes.
+        stage.drawer.afterFrames(5) {
+            Task { @MainActor in onReady(id) }
+        }
+    }
+
+    func stopRendering() {
+        stage?.drawer.clearFrameCallback()
+        stage?.hide()
     }
 
     func sync(_ infos: [ForestTreeInfo]) {
@@ -968,7 +1005,7 @@ final class ForestCoordinator: NSObject {
     }
 
     /// Ladrilho de grama sem emendas: manchas suaves, milhares de traços de folha, trevos e terra.
-    static func grassTexture() -> UIImage {
+    static let grassTexture: UIImage = {
         let n: CGFloat = 512
         let size = CGSize(width: n, height: n)
         let format = UIGraphicsImageRendererFormat()
@@ -1048,10 +1085,10 @@ final class ForestCoordinator: NSObject {
                 }
             }
         }
-    }
+    }()
 
     /// Variação grande e suave (multiplicada sobre a grama).
-    static func patchTexture() -> UIImage {
+    static let patchTexture: UIImage = {
         let n: CGFloat = 256
         let size = CGSize(width: n, height: n)
         let format = UIGraphicsImageRendererFormat()
@@ -1073,7 +1110,7 @@ final class ForestCoordinator: NSObject {
                 } }
             }
         }
-    }
+    }()
 
     private static func skyImage() -> UIImage {
         let size = CGSize(width: 8, height: 512)
@@ -1108,5 +1145,3 @@ extension EnvironmentValues {
     /// Liga para a floresta trocar de câmera e de luz sem animar.
     @Entry var forestInstant = false
 }
-
-#endif

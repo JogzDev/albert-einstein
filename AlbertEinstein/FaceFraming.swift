@@ -48,7 +48,7 @@ nonisolated enum FaceFraming {
     }
 }
 
-/// A foto de um item, já recortada e filtrada para a polaroid. Ocupa o espaço que receber.
+/// A square crop that fills the polaroid window.
 struct FramedPhoto: View {
     let id: String
     let faces: [CGRect]
@@ -77,7 +77,7 @@ struct FramedPhoto: View {
                 guard !id.hasPrefix("synthetic-"),
                       let full = await PhotoLibrary.image(for: id, size: CGSize(width: side, height: side),
                                                           contentMode: .aspectFit), !Task.isCancelled else { return }
-                let result = await PolaroidFilter.print(full, id: id, faces: faces)
+                let result = await PolaroidImages.prepare(full, id: id, faces: faces)
                 guard !Task.isCancelled else { return }
                 image = result
             }

@@ -1,4 +1,3 @@
-#if DEBUG
 import MetalKit
 import QuartzCore
 import simd
@@ -478,4 +477,3 @@ nonisolated final class EloFlowRenderer {
         return (nodeCount, edgeCount, active, scaledRiders)
     }
 }
-#endif

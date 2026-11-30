@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Precipitação em duas profundidades aparentes, desenhada em um único Canvas.
@@ -77,4 +76,3 @@ struct ForestPrecipitation: View {
         fraction(value / length) * length
     }
 }
-#endif

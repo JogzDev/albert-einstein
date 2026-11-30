@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Clarões brancos curtos, em intervalos irregulares (dois golpes seguidos, às vezes).
@@ -24,4 +23,3 @@ struct ForestLightning: View {
     }
     private func frac(_ v: Double) -> Double { v - floor(v) }
 }
-#endif

@@ -1,4 +1,3 @@
-#if DEBUG
 import Combine
 import PhotosUI
 import SwiftData
@@ -8,22 +7,19 @@ import SwiftUI
 struct FusionPreview: View {
     private static let cleanStoreKey = "useFusionDevelopmentStore"
 
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: "fusionPreview")
-            || UserDefaults.standard.bool(forKey: cleanStoreKey)
-    }
-
     static var storeConfiguration: ModelConfiguration? {
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         if UserDefaults.standard.bool(forKey: "demoAlbumNaming") {
             return ModelConfiguration(isStoredInMemoryOnly: true)
         }
         #endif
         let defaults = UserDefaults.standard
+        #if DEBUG
         if let value = ProcessInfo.processInfo.arguments.drop(while: { $0 != "-fusionDevelopmentStore" }).dropFirst().first {
             if value == "YES" { defaults.set(true, forKey: cleanStoreKey) }
             if value == "NO" { defaults.set(false, forKey: cleanStoreKey) }
         }
+        #endif
         return defaults.bool(forKey: cleanStoreKey) ? ModelConfiguration("FusionDevelopment") : nil
     }
 
@@ -48,6 +44,7 @@ struct FusionPreview: View {
     @State private var focus = FocusController()
     /// Tela de abertura enquanto a rede é ensaiada escondida (ver `rehearseNetwork`).
     @State private var warming = true
+    @State private var frameRequest: ForestFrameRequest? = ForestFrameRequest()
     // floresta: hora, tempo e som
     @AppStorage(AppSettings.appearanceKey) private var appearance = "clock"
     @AppStorage(AppSettings.useLocalWeatherKey) private var useLocalWeather = false
@@ -124,7 +121,7 @@ struct FusionPreview: View {
         .task {
             do {
                 try Album.prepareLegacyTrees(in: context)
-                #if targetEnvironment(simulator)
+                #if DEBUG && targetEnvironment(simulator)
                 if demoAlbum == nil { demoAlbum = try await FusionChecks.runIfRequested(in: context) }
                 if let demoAlbum, !standaloneDemo {
                     selectedTree = demoAlbum.tree
@@ -169,7 +166,7 @@ struct FusionPreview: View {
     }
 
     private var standaloneDemo: Bool {
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         let defaults = UserDefaults.standard
         return defaults.bool(forKey: "demoAlbumNaming") && !defaults.bool(forKey: "demoFusionForest")
         #else
@@ -186,7 +183,7 @@ struct FusionPreview: View {
     }
 
     @ViewBuilder private var launchCover: some View {
-        if warming {
+        if warming || frameRequest != nil {
             ZStack {
                 Color.black
                 ProgressView().tint(.white)
@@ -213,7 +210,9 @@ struct FusionPreview: View {
                     light: light, weather: weather,
                     animates: phase == .active && !planting && !creating && panel == nil && !albumObscured && fallenPhoto == nil,
                     onSelect: { id in select(trees.first { $0.persistentModelID == id }) },
-                    onOpenPhoto: { fallenPhoto = $0 }
+                    onOpenPhoto: { fallenPhoto = $0 },
+                    frameRequest: frameRequest,
+                    onFrameReady: finishForestReveal
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(openedAlbum == nil)
@@ -354,7 +353,7 @@ struct FusionPreview: View {
                         UISelectionFeedbackGenerator().selectionChanged()
                         if trees.count < Self.maxTrees { planting = true } else { forestFull = true }
                     } label: {
-                        Text("Plantar Árvore")
+                        Text(trees.isEmpty ? "Plantar primeira árvore" : "Plantar nova árvore")
                             .font(.headline)
                             .foregroundStyle(Elo.cream)
                             .padding(.horizontal, 32)
@@ -440,8 +439,14 @@ struct FusionPreview: View {
         context.insert(tree)
         context.processPendingChanges()
         context.undoManager?.setActionName(String(localized: "Plantar"))
+        frameRequest = ForestFrameRequest(waitsForSelectedTree: true)
         SoundScape.shared.bell()
         select(tree)
+    }
+
+    private func finishForestReveal(_ id: UUID) {
+        guard frameRequest?.id == id else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { frameRequest = nil }
     }
 
     private func delete(_ tree: Tree) {
@@ -561,9 +566,9 @@ struct FusionPreview: View {
                 let id = photo.localIdentifier
                 let faces = photo.faces.filter { !$0.isDeleted }.map(\.box)
                 var print: UIImage?
-                if let image = images[id] { print = await PolaroidFilter.print(image, id: id, faces: faces) }
+                if let image = images[id] { print = await PolaroidImages.prepare(image, id: id, faces: faces) }
                 guard selectedTree == tree, openedAlbum == nil, !Task.isCancelled else { return }
-                let frame = Polaroid(width: 140, toned: false, date: photo.date,
+                let frame = Polaroid(width: 140, glossy: true, date: photo.date,
                                      text: PolaroidNote(data: photo.polaroidNote).text) {
                     if let print {
                         Image(uiImage: print).resizable().scaledToFill()
@@ -653,4 +658,3 @@ private struct NewFusionAlbum: View {
         }
     }
 }
-#endif

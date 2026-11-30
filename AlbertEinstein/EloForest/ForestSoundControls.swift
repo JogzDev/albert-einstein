@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 struct ForestSoundControls: View {
@@ -25,4 +24,3 @@ struct ForestSoundControls: View {
         .foregroundStyle(Elo.cream)
     }
 }
-#endif

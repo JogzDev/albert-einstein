@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Slider dos ajustes: título e valor em cima, ícones nas pontas. Com `step`, o slider mostra as
@@ -36,4 +35,3 @@ struct ForestSlider: View {
         }
     }
 }
-#endif

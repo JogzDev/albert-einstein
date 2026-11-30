@@ -1,4 +1,3 @@
-#if DEBUG
 import Metal
 import QuartzCore
 
@@ -102,4 +101,3 @@ nonisolated final class EloMetalWarmup {
         }
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftData
 import SwiftUI
 
@@ -71,4 +70,3 @@ struct ForestPeopleSheet: View {
         deleting = nil
     }
 }
-#endif

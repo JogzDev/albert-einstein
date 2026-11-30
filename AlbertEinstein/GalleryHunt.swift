@@ -1,4 +1,3 @@
-#if DEBUG
 import BackgroundTasks
 import Foundation
 import os
@@ -209,7 +208,7 @@ final class GalleryHunt {
                 let canDownload = isForeground && index >= assets.count && index - assets.count < Self.networkRetryLimit
                 let read: PhotoLibrary.ImageRead = canDownload ? .timedNetwork : .local
                 if canDownload { retryOffset += 1 }
-                if try await !FaceIndex.analyzeIfNeeded(photo, in: context, read: read) { unread = true }
+                if try await FaceIndex.analyzeIfNeeded(photo, in: context, read: read) != .complete { unread = true }
             }
             let inspected = index + 1
             progress?.completedUnitCount = Int64(inspected + 1)
@@ -224,4 +223,3 @@ final class GalleryHunt {
         finishedLibrary = !unread && assets.count < limit && pendingCount <= retry.count
     }
 }
-#endif

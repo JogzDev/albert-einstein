@@ -168,7 +168,6 @@ enum PhotoLibrary {
         return image.cropping(to: rect).map(UIImage.init(cgImage:))
     }
 
-    #if DEBUG
     nonisolated static var canRead: Bool {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         return status == .authorized || status == .limited
@@ -180,7 +179,7 @@ enum PhotoLibrary {
         let latitude: Double?
         let longitude: Double?
 
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
         init(id: String, date: Date?, latitude: Double?, longitude: Double?) {
             self.id = id
             self.date = date
@@ -265,7 +264,6 @@ enum PhotoLibrary {
         return ordered
     }
 
-    #endif
 
     struct ImportResult {
         var added = 0

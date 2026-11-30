@@ -1,4 +1,3 @@
-#if DEBUG
 import CoreLocation
 import Foundation
 import Observation
@@ -241,4 +240,3 @@ final class ForestLocation: NSObject, @MainActor CLLocationManagerDelegate {
         if enabled { message = "Localização indisponível. O app tentará de novo ao voltar à floresta." }
     }
 }
-#endif

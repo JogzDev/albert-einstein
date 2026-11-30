@@ -1,38 +1,66 @@
-#if DEBUG
 import Foundation
 import RedeKit
 import SwiftData
+import os
 
 struct FusionAlbumActions {
     let context: ModelContext
     let people: [Person]
 
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AlbertEinstein", category: "FaceAnalysis")
+
+    struct AnalysisReport {
+        var completed = 0
+        var waitingForImage = 0
+        var failed = 0
+        var rejected = 0
+        var modelError: FaceAnalyzer.ModelError?
+    }
+
     /// Stage only the references returned by the system picker, so the polaroids can appear immediately.
     func pickedPhotos(_ ids: [String]) throws -> [Photo] {
+        let started = ContinuousClock.now
         let photos = try PhotoLibrary.albumCandidates(ids, in: context)
             .filter { !$0.faces.isEmpty || $0.analysisVersion < FaceAnalyzer.analysisVersion }
         Undo.checkpointAutomaticWork(in: context)
+        Self.logger.notice("ALBUM_IMPORT count=\(photos.count) elapsed=\(started.duration(to: .now).description, privacy: .public)")
         return photos
     }
 
-    func analyzePickedPhotos(in album: Album) async throws -> Int {
+    func analyzePickedPhotos(in album: Album) async throws -> AnalysisReport {
+        let started = ContinuousClock.now
         let pending = album.orderedPhotos.filter { $0.analysisVersion < FaceAnalyzer.analysisVersion }
+        var report = AnalysisReport()
         var rejected = Set<String>()
         defer {
             if !album.isDeleted, !rejected.isEmpty {
-                trackUndo("Retirar fotos sem pessoas") {
-                    album.photos.removeAll { rejected.contains($0.localIdentifier) && $0.faces.isEmpty }
+                let removed = album.photos.filter { rejected.contains($0.localIdentifier) && $0.faces.isEmpty }
+                if !removed.isEmpty {
+                    trackUndo("Retirar fotos sem pessoas") {
+                        album.photos.removeAll { removed.contains($0) }
+                    }
                 }
             }
         }
-        for photo in pending {
+        photos: for photo in pending {
             try Task.checkCancellation()
             guard !album.isDeleted, !photo.isDeleted, photo.albums.contains(album) else { continue }
-            if try await FaceIndex.analyzeIfNeeded(photo, in: context, read: .timedNetwork), photo.faces.isEmpty {
-                rejected.insert(photo.localIdentifier)
+            switch try await FaceIndex.analyzeIfNeeded(photo, in: context, read: .timedNetwork) {
+            case .complete:
+                report.completed += 1
+                if photo.faces.isEmpty { rejected.insert(photo.localIdentifier) }
+            case .waitingForImage:
+                report.waitingForImage += 1
+            case .failed:
+                report.failed += 1
+            case .modelUnavailable(let error):
+                report.modelError = error
+                break photos
             }
         }
-        return rejected.count
+        report.rejected = rejected.count
+        Self.logger.notice("FACE_ALBUM_ANALYSIS total=\(pending.count) done=\(report.completed) waiting=\(report.waitingForImage) failed=\(report.failed) model=\(report.modelError?.rawValue ?? "ready", privacy: .public) elapsed=\(started.duration(to: .now).description, privacy: .public)")
+        return report
     }
 
     func createAlbum(_ name: String, in tree: Tree, photos: [Photo]) -> Album? {
@@ -136,4 +164,3 @@ struct FusionAlbumActions {
         return AlbumGraph(photos: source, ownerIDs: Set(owners.map(\.id.uuidString)))
     }
 }
-#endif

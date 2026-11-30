@@ -1,4 +1,3 @@
-#if DEBUG
 import Metal
 import SceneKit
 import UIKit
@@ -24,6 +23,7 @@ final class EloNetworkStage: NSObject {
     private(set) var network: MemoryScene?
     private var request = 0
     private var link: CADisplayLink?
+    private var playback = true
     /// Quadros por segundo: 30 com algo mudando, 20 com a rede parada.
     private var frameRate = 30
     private var lastView: (cam: SIMD2<Float>, zoom: Float)?
@@ -171,13 +171,13 @@ final class EloNetworkStage: NSObject {
         let width = Self.groundWidth
         let grass = SCNMaterial()
         grass.lightingModel = .lambert
-        grass.diffuse.contents = ForestCoordinator.grassTexture()
+        grass.diffuse.contents = ForestCoordinator.grassTexture
         grass.diffuse.wrapS = .repeat
         grass.diffuse.wrapT = .repeat
         let detail = Float(width * 190 / (320 * 14))
         grass.diffuse.contentsTransform = SCNMatrix4MakeScale(detail, detail, 1)
         grass.diffuse.mipFilter = .linear
-        grass.multiply.contents = ForestCoordinator.patchTexture()
+        grass.multiply.contents = ForestCoordinator.patchTexture
         grass.multiply.wrapS = .repeat
         grass.multiply.wrapT = .repeat
         let patches = Float(width * 7 / 320)
@@ -226,11 +226,19 @@ final class EloNetworkStage: NSObject {
 
     // MARK: Quadro a quadro
 
+    func setPlayback(_ playing: Bool) {
+        guard playback != playing else { return }
+        playback = playing
+        link?.isPaused = !playing
+        if playing { lastSync = CACurrentMediaTime() }
+    }
+
     private func startLink() {
         guard link == nil else { return }
         let next = CADisplayLink(target: self, selector: #selector(tick))
         // no mesmo ritmo em que a floresta é desenhada; acima disso o trabalho era descartado
         next.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
+        next.isPaused = !playback
         next.add(to: .main, forMode: .common)
         link = next
     }
@@ -330,6 +338,15 @@ nonisolated final class EloNetworkDrawer: NSObject, SCNSceneRendererDelegate, @u
     private var renderer: EloFlowRenderer?
     private var net: MTLTexture?
     private var trail: MTLTexture?
+    private var frameCallback: (remaining: Int, done: @Sendable () -> Void)?
+
+    func afterFrames(_ count: Int, done: @escaping @Sendable () -> Void) {
+        lock.withLock { frameCallback = (count, done) }
+    }
+
+    func clearFrameCallback() {
+        lock.withLock { frameCallback = nil }
+    }
 
     var textures: (net: MTLTexture, trail: MTLTexture)? {
         lock.withLock { net.flatMap { n in trail.map { (n, $0) } } }
@@ -384,10 +401,22 @@ nonisolated final class EloNetworkDrawer: NSObject, SCNSceneRendererDelegate, @u
         commands.waitUntilCompleted()
     }
 
+    func renderer(_ renderer: SCNSceneRenderer, didRenderScene scene: SCNScene, atTime time: TimeInterval) {
+        let ready = lock.withLock { () -> (@Sendable () -> Void)? in
+            guard let callback = frameCallback else { return nil }
+            if callback.remaining > 1 {
+                frameCallback?.remaining -= 1
+                return nil
+            }
+            frameCallback = nil
+            return callback.done
+        }
+        ready?()
+    }
+
     func renderer(_ renderer: SCNSceneRenderer, willRenderScene scene: SCNScene, atTime time: TimeInterval) {
         let (flow, out, light) = lock.withLock { (self.renderer, net, trail) }
         guard let flow, let queue = renderer.commandQueue, let out, let light else { return }
         flow.encode(queue: queue, output: out, trail: light)
     }
 }
-#endif

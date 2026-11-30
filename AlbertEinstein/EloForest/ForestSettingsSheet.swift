@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Ajustes da floresta, como no Elo: aparência, tempo, som e movimento.
@@ -92,4 +91,3 @@ struct ForestSettingsSheet: View {
         .preferredColorScheme(.dark)
     }
 }
-#endif

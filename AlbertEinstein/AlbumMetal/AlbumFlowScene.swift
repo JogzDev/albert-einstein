@@ -1,4 +1,3 @@
-#if DEBUG
 import CoreGraphics
 import RedeKit
 import simd
@@ -76,4 +75,3 @@ struct AlbumFlowScene: Equatable {
         return (gpuNodes, edges, children, min(strands.count * 720, 32_000))
     }
 }
-#endif

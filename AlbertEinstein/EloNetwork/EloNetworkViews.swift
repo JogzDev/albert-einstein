@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Pessoas (bolinhas na ponta dos ramos) e fotos sobre a rede desenhada no chão.
@@ -30,6 +29,11 @@ private struct EloNodes: View, Equatable {
     var body: some View {
         let highlight = highlightSet()
         let chosen = Set(focus.selected)
+        let companions = focus.phase == .choosing ? focus.availableCompanions : nil
+        // Keep items just outside the frame ready while dragging and zooming.
+        let margin: CGFloat = 140
+        let nearby = CGRect(x: -margin, y: -margin, width: CGFloat(scene.viewSize.x) + 2 * margin,
+                           height: CGFloat(scene.viewSize.y) + 2 * margin)
 
         ZStack {
             Color.clear
@@ -57,13 +61,14 @@ private struct EloNodes: View, Equatable {
                     .position(scene.screenPoint(core.pos))
             }
 
-            ForEach(scene.nodes.filter { !$0.isCore }) { n in
+            ForEach(scene.nodes.filter { !$0.isCore && nearby.contains(scene.screenPoint($0.pos)) }) { n in
                 let dim = highlight.map { !$0.contains(n.id) } ?? false
-                let shaded = !chosen.isEmpty && n.person.map { !chosen.contains($0.id) } == true
+                let linked = n.person.map { companions?.contains($0.id) == true } == true
+                let shaded = !chosen.isEmpty && !linked && n.person.map { !chosen.contains($0.id) } == true
                 Group {
                     if let p = n.person, scene.compact {
                         // contorno claro em quem está na seleção ou no destaque, como na bolinha de perto
-                        PersonDot(person: p, selected: chosen.contains(p.id) || highlight?.contains(n.id) == true,
+                        PersonDot(person: p, selected: chosen.contains(p.id) || linked || highlight?.contains(n.id) == true,
                                   focused: scene.selectedID == n.id)
                             .onTapGesture { tap(n, p) }
                             .accessibilityElement(children: .ignore)
@@ -72,7 +77,7 @@ private struct EloNodes: View, Equatable {
                             .accessibilityAction { tap(n, p) }
                     } else if let p = n.person {
                         PersonBall(person: p, face: focus.faces[p.id], zoom: scene.zoom, crowded: focus.crowded,
-                                   selected: chosen.contains(p.id) || scene.selectedID == n.id,
+                                   selected: chosen.contains(p.id) || linked || scene.selectedID == n.id,
                                    // de longe os nomes se atropelam: fica o de quem foi tocado
                                    named: !focus.crowded || scene.zoom >= 0.45 || scene.selectedID == n.id,
                                    checkmark: focus.phase == .choosing && chosen.contains(p.id))
@@ -103,14 +108,9 @@ private struct EloNodes: View, Equatable {
                             .accessibilityAction { onPhoto(id) }
                     }
                 }
-                .opacity(dim ? 0.22 : 1)
-                .opacity(Double(1 - n.hide))              // some no lugar
-                .brightness(shaded ? -0.35 : 0)
-                .saturation(shaded ? 0.4 : 1)
-                .opacity(shaded ? 0.6 : 1)
-                .animation(.easeOut(duration: 0.3), value: shaded)
                 .scaleEffect(CGFloat(0.3 + 0.7 * n.appear))
-                .opacity(Double(min(n.appear * 1.6, 1)))
+                .opacity(Double((1 - n.hide) * min(n.appear * 1.6, 1)) * (dim ? 0.22 : (shaded ? 0.34 : 1)))
+                .animation(.easeOut(duration: 0.3), value: shaded)
                 .allowsHitTesting(n.appear > 0.5 && n.hide < 0.5)
                 .position(scene.screenPoint(n.pos))
                 .zIndex(n.person != nil ? 1 : 0)
@@ -260,7 +260,12 @@ struct FaceFill: View {
     let face: FocusFace?
     @State private var image: UIImage?
 
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 80
+        cache.totalCostLimit = 12 * 1024 * 1024
+        return cache
+    }()
 
     var body: some View {
         // a cor vazia segura o tamanho; a imagem preenche por cima e o círculo corta
@@ -276,8 +281,9 @@ struct FaceFill: View {
                 if let cached = Self.cache.object(forKey: key) {
                     image = cached
                 } else if PhotoLibrary.canRead,
-                          let crop = await PhotoLibrary.faceCrop(for: face.photoID, box: face.box) {
-                    Self.cache.setObject(crop, forKey: key)
+                          let crop = await PhotoLibrary.faceCrop(for: face.photoID, box: face.box), !Task.isCancelled {
+                    let cost = crop.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                    Self.cache.setObject(crop, forKey: key, cost: cost)
                     image = crop
                 }
             }
@@ -333,7 +339,7 @@ private struct PhotoChip: View {
         // A polaroid é montada sempre no tamanho máximo e só encolhida pela escala: no zoom a
         // camada já pintada é reaproveitada, em vez de a CPU redesenhar degradês e foto a cada quadro.
         let scale = w / Self.drawnWidth
-        let drawn = Polaroid(width: Self.drawnWidth, toned: false, date: date) {
+        let drawn = Polaroid(width: Self.drawnWidth, glossy: true, date: date) {
             FramedPhoto(id: id, faces: faces, side: 360)
         }
 
@@ -383,12 +389,21 @@ struct FocusChoosePanel: View {
             .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
 
             let matches = focus.people(matching: query)
-            if matches.isEmpty {
+            let companions = focus.availableCompanions
+            let names = query.isEmpty && companions != nil
+                ? matches.filter { focus.selected.contains($0.id) || companions?.contains($0.id) == true }
+                : matches
+            if query.isEmpty, let companions {
+                Text(companions.isEmpty ? "Ninguém com foto em comum nesta rede" : "Pessoas com fotos em comum")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Elo.cream.opacity(0.8))
+            }
+            if names.isEmpty {
                 Text("Nenhuma pessoa encontrada").font(.footnote).foregroundStyle(Elo.cream.opacity(0.72))
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        ForEach(matches) { person in chip(person) }
+                        ForEach(names) { person in chip(person) }
                     }
                     .padding(.bottom, 5)
                 }
@@ -430,6 +445,7 @@ struct FocusChoosePanel: View {
 
     private func chip(_ person: FocusPerson) -> some View {
         let selected = focus.selected.contains(person.id)
+        let common = focus.sharedCount(for: person.id)
         return Button {
             UISelectionFeedbackGenerator().selectionChanged()
             withAnimation(.snappy) { focus.toggle(person.id) }
@@ -441,7 +457,7 @@ struct FocusChoosePanel: View {
                     .overlay { FaceFill(face: focus.faces[person.id]) }
                     .overlay(Circle().strokeBorder(Color(hex: person.colorHex), lineWidth: 1.5))
                 Text(person.name).font(.subheadline.weight(.semibold))
-                Text(focus.count(for: person.id), format: .number).font(.caption)
+                Text(common ?? focus.count(for: person.id), format: .number).font(.caption)
                 if selected { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
             }
             .foregroundStyle(Elo.cream)
@@ -450,7 +466,10 @@ struct FocusChoosePanel: View {
             .eloRaisedControl(Capsule())
         }
         .buttonStyle(EloRaisedPressStyle())
+        .accessibilityLabel(person.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(common.map { String(localized: "\($0) em comum") } ??
+                            String(localized: "\(focus.count(for: person.id)) fotos"))
     }
 }
 
@@ -492,4 +511,3 @@ struct FocusResultsBar: View {
         .background(.white.opacity(0.07), in: Capsule())
     }
 }
-#endif

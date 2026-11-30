@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// Peças visuais do Elo usadas pela rede.
@@ -140,4 +139,3 @@ extension View {
     /// Desfoque sem caixa que sobe do pé da tela.
     func eloFloor(from edge: Edge = .bottom) -> some View { modifier(EloFloor(edge: edge)) }
 }
-#endif

@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import Observation
 import simd
@@ -67,6 +66,7 @@ final class FocusController {
     var faces: [String: FocusFace] = [:]
     var photoFaces: [String: [CGRect]] = [:]
 
+    @ObservationIgnored private var sharedPhotos: [String: [String: Int]] = [:]
     @ObservationIgnored private(set) var photoAt: [Int: FocusPhoto] = [:]
     @ObservationIgnored private(set) var personNodes: [String: Int] = [:]
     /// Tamanho da cena só com a árvore e as pessoas.
@@ -83,6 +83,16 @@ final class FocusController {
     func show(_ next: FocusData) {
         guard next != data || scene == nil else { return }
         data = next
+        var counts: [String: [String: Int]] = [:]
+        for photo in next.photos {
+            for (index, person) in photo.people.enumerated() {
+                for companion in photo.people.dropFirst(index + 1) {
+                    counts[person, default: [:]][companion, default: 0] += 1
+                    counts[companion, default: [:]][person, default: 0] += 1
+                }
+            }
+        }
+        sharedPhotos = counts
         selected = selected.filter { id in next.people.contains { $0.id == id } }
         phase = .choosing
         guard let current = scene else {
@@ -104,6 +114,7 @@ final class FocusController {
         fitTask?.cancel()
         scene = nil
         data = FocusData()
+        sharedPhotos = [:]
         faces = [:]
         photoFaces = [:]
         selected = []
@@ -152,8 +163,8 @@ final class FocusController {
         if let index = selected.firstIndex(of: personID) {
             selected.remove(at: index)
         } else {
-            let companions = Set(data.photos.lazy.filter { $0.people.contains(personID) }.flatMap(\.people))
-            selected = selected.filter(companions.contains) + [personID]
+            let companions = sharedPhotos[personID, default: [:]]
+            selected = selected.filter { companions[$0] != nil } + [personID]
         }
         updateDimming()
     }
@@ -237,6 +248,18 @@ final class FocusController {
     func person(_ id: String) -> FocusPerson? { data.people.first { $0.id == id } }
 
     func count(for personID: String) -> Int { data.photos.count { $0.people.contains(personID) } }
+
+    var availableCompanions: Set<String>? {
+        guard let first = selected.first else { return nil }
+        return selected.dropFirst().reduce(into: Set(sharedPhotos[first, default: [:]].keys)) { result, person in
+            result.formIntersection(sharedPhotos[person, default: [:]].keys)
+        }
+    }
+
+    func sharedCount(for person: String) -> Int? {
+        guard selected.count == 1, let first = selected.first else { return nil }
+        return sharedPhotos[first]?[person]
+    }
 
     func people(matching text: String) -> [FocusPerson] {
         let q = text.trimmingCharacters(in: .whitespaces)
@@ -329,4 +352,3 @@ final class FocusController {
         s.auraNodes = Set(personNodes.filter { chosen.contains($0.key) }.map(\.value)).union(photoAt.keys)
     }
 }
-#endif

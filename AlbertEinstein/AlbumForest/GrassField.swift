@@ -1,4 +1,3 @@
-#if DEBUG
 import SceneKit
 import UIKit
 import simd
@@ -194,5 +193,3 @@ enum GrassField {
         return root
     }
 }
-
-#endif

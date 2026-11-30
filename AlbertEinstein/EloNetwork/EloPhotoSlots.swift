@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import simd
 
@@ -105,4 +104,3 @@ nonisolated enum EloPhotoSlots {
         return out
     }
 }
-#endif

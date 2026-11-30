@@ -1,4 +1,3 @@
-#if DEBUG
 import SceneKit
 import UIKit
 import simd
@@ -240,4 +239,3 @@ enum ForestScenery {
         return sky
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if DEBUG
 import PhotosUI
 import SwiftData
 import SwiftUI
@@ -468,4 +467,3 @@ private struct PersonPhotoPicker: View {
         }
     }
 }
-#endif

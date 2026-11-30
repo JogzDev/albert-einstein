@@ -81,13 +81,20 @@ enum FusionChecks {
         let id = "synthetic-polaroid-\(UUID())"
         let faces = [CGRect(x: 0.05, y: 0.60, width: 0.10, height: 0.20)]
         let changed = [faces[0].insetBy(dx: -0.03, dy: -0.03)]
-        async let view = PolaroidFilter.print(image, id: id, faces: faces)
-        async let share = PolaroidFilter.print(image, id: id, faces: faces)
+        async let view = PolaroidImages.prepare(image, id: id, faces: faces)
+        async let share = PolaroidImages.prepare(image, id: id, faces: faces)
         let (first, second) = await (view, share)
         precondition(first === second)
-        precondition(PolaroidFilter.cached(image, id: id, faces: changed) == nil)
+        precondition(PolaroidImages.cached(image, id: id, faces: changed) == nil)
         precondition(first.size.width == first.size.height)
-        NSLog("ELO_POLAROID_CACHE passed coalesced=1 changedCrop=invalidated square=1")
+        let replacement = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        precondition(PolaroidImages.cached(replacement, id: id, faces: faces) == nil)
+        let replacementCrop = await PolaroidImages.prepare(replacement, id: id, faces: faces)
+        precondition(replacementCrop !== first)
+        NSLog("ELO_POLAROID_CACHE passed coalesced=1 changedCrop=invalidated square=1 improvedSource=invalidated")
     }
 
     private static func checkAlbumSize(in context: ModelContext) -> Album {

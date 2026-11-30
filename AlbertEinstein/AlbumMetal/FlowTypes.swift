@@ -1,4 +1,3 @@
-#if DEBUG
 import simd
 
 // Estes layouts precisam bater byte a byte com as structs de FlowShaders.metal.
@@ -78,5 +77,3 @@ enum FlowLayoutCheck {
         assert(MemoryLayout<GPUNode>.stride == 32, "GPUNode")
     }
 }
-
-#endif

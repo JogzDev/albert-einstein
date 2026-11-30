@@ -3,9 +3,7 @@ import SwiftUI
 /// Matte instant-photo paper. The static frame stays cheap while the roots scroll.
 struct Polaroid<Photo: View, Strip: View>: View {
     let width: CGFloat
-    /// Falso quando a foto já vem com o filtro: dispensa o retoque ao vivo e a moldura ganha
-    /// o brilho de uma polaroid de verdade.
-    var toned = true
+    var glossy = false
     /// Desloca o reflexo, em larguras do cartão (inclinar a foto faz a luz correr).
     var shine: CGFloat = 0
     @ViewBuilder var photo: Photo
@@ -21,7 +19,10 @@ struct Polaroid<Photo: View, Strip: View>: View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack(alignment: .topLeading) {
             shape.fill(BotanicalStyle.polaroidPaper)
-            if !toned { paperShade }
+            if glossy {
+                paperShade
+                glare
+            }
             window.offset(x: bezel, y: bezel)
             strip
                 .foregroundStyle(BotanicalStyle.polaroidCaption)
@@ -29,9 +30,8 @@ struct Polaroid<Photo: View, Strip: View>: View {
                 .offset(x: bezel, y: bezel + photoSide + stripHeight * 0.06)
         }
         .frame(width: width, height: height)
-        .overlay { if !toned { glare } }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(edgeLight, lineWidth: max(width * (toned ? 0.004 : 0.007), 0.5)))
+        .overlay(shape.strokeBorder(edgeLight, lineWidth: max(width * (glossy ? 0.007 : 0.004), 0.5)))
     }
 
     /// O papel não é uma chapa branca: clareia de um canto e escurece de leve no outro.
@@ -44,7 +44,7 @@ struct Polaroid<Photo: View, Strip: View>: View {
 
     /// Quina iluminada em cima e sombreada embaixo, para o cartão ter espessura.
     private var edgeLight: LinearGradient {
-        LinearGradient(colors: toned ? [.black.opacity(0.08)] : [.white.opacity(0.95), .black.opacity(0.22)],
+        LinearGradient(colors: glossy ? [.white.opacity(0.95), .black.opacity(0.22)] : [.black.opacity(0.08)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
@@ -72,36 +72,21 @@ struct Polaroid<Photo: View, Strip: View>: View {
     private var window: some View {
         let edge = RoundedRectangle(cornerRadius: corner * 0.35, style: .continuous)
         return photo
-            .saturation(toned ? 0.9 : 1)
-            .contrast(toned ? 0.95 : 1)
             .frame(width: photoSide, height: photoSide)
             .clipShape(edge)
-            .overlay {
-                if !toned {
-                    // a foto fica um pouco funda no papel, com o reflexo do plástico no alto
-                    ZStack {
-                        LinearGradient(colors: [.black.opacity(0.28), .clear], startPoint: .top,
-                                       endPoint: UnitPoint(x: 0.5, y: 0.05))
-                        RadialGradient(colors: [.white.opacity(0.2), .clear], center: UnitPoint(x: 0.18, y: 0.1),
-                                       startRadius: 0, endRadius: photoSide * 0.75)
-                    }
-                    .clipShape(edge)
-                    .allowsHitTesting(false)
-                }
-            }
             .overlay(edge.strokeBorder(.black.opacity(0.18), lineWidth: max(width * 0.004, 0.5)))
     }
 }
 
 extension Polaroid where Strip == EmptyView {
-    init(width: CGFloat, toned: Bool = true, @ViewBuilder photo: () -> Photo) {
-        self.init(width: width, toned: toned, photo: photo, strip: { EmptyView() })
+    init(width: CGFloat, glossy: Bool = false, @ViewBuilder photo: () -> Photo) {
+        self.init(width: width, glossy: glossy, photo: photo, strip: { EmptyView() })
     }
 }
 
 extension Polaroid where Strip == PolaroidFooter {
-    init(width: CGFloat, toned: Bool = true, date: Date?, text: String = "", @ViewBuilder photo: () -> Photo) {
-        self.init(width: width, toned: toned, photo: photo) {
+    init(width: CGFloat, glossy: Bool = false, date: Date?, text: String = "", @ViewBuilder photo: () -> Photo) {
+        self.init(width: width, glossy: glossy, photo: photo) {
             PolaroidFooter(width: width, date: date, text: text)
         }
     }

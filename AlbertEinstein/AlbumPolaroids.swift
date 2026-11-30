@@ -1,13 +1,10 @@
 import SwiftUI
 
-#if DEBUG
 import SwiftData
 
 struct PolaroidGrassBackdrop: View {
-    private static let grass = ForestCoordinator.grassTexture()
-
     var body: some View {
-        Image(uiImage: Self.grass)
+        Image(uiImage: ForestCoordinator.grassTexture)
             .resizable(resizingMode: .tile)
             .overlay {
                 RadialGradient(colors: [.clear, .black.opacity(0.62)], center: .center,
@@ -40,7 +37,7 @@ struct AlbumPolaroidGrid: View {
                         .aspectRatio(1 / 1.215, contentMode: .fit)
                         .overlay {
                             GeometryReader { geometry in
-                                Polaroid(width: geometry.size.width, toned: false, date: photo.date,
+                                Polaroid(width: geometry.size.width, glossy: true, date: photo.date,
                                          text: PolaroidNote(data: photo.polaroidNote).text) {
                                     FramedPhoto(id: photo.localIdentifier, faces: photo.faces.filter { !$0.isDeleted }.map(\.box))
                                 }
@@ -65,4 +62,3 @@ struct AlbumPolaroidGrid: View {
         return Array(repeating: GridItem(.flexible(minimum: 44, maximum: 148), spacing: 10), count: count)
     }
 }
-#endif

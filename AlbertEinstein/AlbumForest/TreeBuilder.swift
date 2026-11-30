@@ -1,4 +1,3 @@
-#if DEBUG
 import SceneKit
 import UIKit
 import simd
@@ -845,5 +844,3 @@ enum TreeBuilder {
     }
 
 }
-
-#endif

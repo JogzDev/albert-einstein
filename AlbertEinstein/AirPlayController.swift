@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftData
 import SwiftUI
 import UIKit
@@ -320,4 +319,3 @@ struct AirPlayController: View {
         self.previousIdleTimerSetting = nil
     }
 }
-#endif
