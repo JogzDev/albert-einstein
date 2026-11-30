@@ -24,6 +24,10 @@ struct FusionAlbumPreview: View {
     @State private var selected: [String] = []
     @State private var showingConnections = false
     @State private var showingLibrary = false
+    /// Em "Todas as fotos": escolhendo várias para tirar da rede.
+    @State private var choosingPhotos = false
+    @State private var chosenPhotos: Set<String> = []
+    @State private var confirmingRemoval = false
     @State private var locatedPerson: String?
     @State private var incompatibleTap: UUID?
     @State private var openedPhoto: PhotoFocus?
@@ -144,7 +148,7 @@ struct FusionAlbumPreview: View {
         .fullScreenCover(item: $openedPhoto) { photo in
             PhotoPresentation(sourceID: photo.id, namespace: photoTransition) { close in
                 PhotoViewer(ids: photo.ids, dates: photo.dates, initialID: photo.id, thumbnails: [:],
-                            polaroid: true, select: { _ in }, close: close)
+                            polaroid: true, editing: photoEditing, select: { _ in }, close: close)
             }
         }
         .onChange(of: graph.photoIDsByPerson) {
@@ -268,154 +272,70 @@ struct FusionAlbumPreview: View {
             })
     }
 
-    /// A rede ocupa a tela limpa. O painel de pessoas (ou dos resultados) fica recolhido numa alça:
-    /// embaixo em pé, à direita deitado. Ver as fotos é sempre o botão redondo no canto.
+    /// A rede ocupa a tela limpa. Embaixo, só uma fileira: a lupa, as bolinhas de quem foi escolhido
+    /// e o botão das fotos (o X, com elas à mostra). A busca sobe com o teclado.
     @ViewBuilder private func eloArea(_ focus: FocusController) -> some View {
         let tips = focus.people.isEmpty ? []
             : focus.phase == .results ? [CoachTip.highlightPerson, .openPhoto, .zoomNetwork] : [.chooseAll]
-        if landscape {
-            // deitado: a alça mora no canto inferior direito e o painel sobe dali, numa coluna;
-            // o botão de ver as fotos sobe junto, sempre logo acima
-            HStack(alignment: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                        .allowsHitTesting(false)
-                    CoachTipView(tips: tips)
-                        .allowsHitTesting(false)
-                        .padding(.bottom, 12)
-                }
-                .frame(maxWidth: .infinity)
-                VStack(alignment: .trailing, spacing: 10) {
-                    Spacer(minLength: 0)
-                        .allowsHitTesting(false)
-                    showPhotosButton(focus)
-                        .padding(.trailing, 6)
-                    if focus.panelOpen {
-                        eloPanel(focus, side: false)
-                            .transition(.move(edge: .bottom))
-                    } else {
-                        panelHandle(focus, side: false)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .frame(width: FusionPreview.sideWidth)
-            }
-            .onAppear {
-                focus.sidePanel = focus.panelOpen ? Float(FusionPreview.sideWidth) : 0
-                // a tela nova só chega à cena no próximo quadro: reenquadra logo depois
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focus.refit() }
-            }
-            .onChange(of: focus.panelOpen) { _, open in focus.sidePanel = open ? Float(FusionPreview.sideWidth) : 0 }
-        } else {
-            VStack(spacing: 10) {
-                Spacer(minLength: 0)
-                    .allowsHitTesting(false)
-                CoachTipView(tips: tips)
-                    .allowsHitTesting(false)
-                HStack {
-                    Spacer(minLength: 0)
-                    showPhotosButton(focus)
-                }
-                .padding(.horizontal, 18)
-                if focus.panelOpen {
-                    eloPanel(focus, side: false)
-                        .transition(.move(edge: .bottom))
-                } else {
-                    panelHandle(focus, side: false)
-                }
-            }
-            .onAppear {
-                focus.sidePanel = 0
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focus.refit() }
-            }
+        VStack(spacing: 10) {
+            Spacer(minLength: 0)
+                .allowsHitTesting(false)
+            CoachTipView(tips: tips)
+                .allowsHitTesting(false)
+            eloStatus(focus)
+            FocusSearchBar(focus: focus)
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, landscape ? 12 : 6)
+        .onAppear {
+            focus.sidePanel = 0
+            // a tela nova só chega à cena no próximo quadro: reenquadra logo depois
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focus.refit() }
         }
     }
 
-    /// Ver a rede com as fotos de quem foi escolhido: o mesmo botão, aberto ou recolhido.
-    @ViewBuilder private func showPhotosButton(_ focus: FocusController) -> some View {
-        if focus.phase == .choosing, !focus.selected.isEmpty {
-            let count = focus.resultPhotos.count
-            Button {
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                focus.confirm()
-            } label: {
-                Image(systemName: "point.3.filled.connected.trianglepath.dotted")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Elo.cream)
-                    .frame(width: 56, height: 56)
-                    .eloRaisedControl(Circle())
+    /// Aviso discreto, só enquanto há algo a dizer: a análise em andamento, ou ninguém nomeado ainda.
+    @ViewBuilder private func eloStatus(_ focus: FocusController) -> some View {
+        let message: LocalizedStringKey? = analysisRun != nil ? "Analisando as fotos"
+            : rejectedPhotos > 0 ? "\(rejectedPhotos) fotos sem pessoas ficaram de fora"
+            : focus.people.isEmpty ? (album.photos.isEmpty ? "Importe as primeiras fotos" : "Ninguém nomeado ainda")
+            : nil
+        if let message {
+            HStack(spacing: 8) {
+                if analysisRun != nil { ProgressView().controlSize(.small).tint(Elo.cream) }
+                Text(message).font(.footnote.weight(.medium))
             }
-            .buttonStyle(EloRaisedPressStyle())
-            .disabled(count == 0 || focus.switching)
-            .accessibilityLabel(count == 1 ? "Ver 1 foto" : "Ver \(count) fotos")
-            .accessibilityIdentifier("albumConnections")
-            .transition(.scale.combined(with: .opacity))
+            .foregroundStyle(Elo.cream)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 34)
+            .background {
+                Capsule().fill(.thinMaterial)
+                Capsule().fill(Elo.panel.opacity(0.62))
+            }
+            .transition(.opacity)
         }
     }
 
-    /// A alça: tocar ou arrastar abre e fecha o painel.
-    private func panelHandle(_ focus: FocusController, side: Bool) -> some View {
-        let toggle = {
-            UISelectionFeedbackGenerator().selectionChanged()
-            withAnimation(.snappy) { focus.panelOpen.toggle() }
-        }
-        return Capsule()
-            .fill(Elo.cream.opacity(0.55))
-            .frame(width: side ? 5 : 40, height: side ? 40 : 5)
-            .frame(width: side ? 28 : 120, height: side ? 120 : 28)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: toggle)
-            .gesture(DragGesture(minimumDistance: 12).onEnded { value in
-                let pull = side ? -value.translation.width : -value.translation.height
-                if (pull > 24) != focus.panelOpen { toggle() }
-            })
-            .accessibilityElement()
-            .accessibilityLabel(focus.panelOpen ? "Esconder painel" : "Mostrar pessoas e busca")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { toggle() }
-    }
-
-    /// O painel aberto: a alça no topo (ou à esquerda, deitado) e o conteúdo.
-    private func eloPanel(_ focus: FocusController, side: Bool) -> some View {
-        let content = eloControls(focus)
-        return Group {
-            if side {
-                HStack(spacing: 0) {
-                    panelHandle(focus, side: true)
-                    content.padding(.trailing, 14)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    panelHandle(focus, side: false)
-                    content.padding(.horizontal, 18)
-                }
+    /// O "…" do cabeçalho da rede: renomear quem está escolhido e revisar os rostos sem nome.
+    private func eloMenu(_ focus: FocusController) -> some View {
+        let remaining = album.photos.count { $0.analysisVersion < FaceAnalyzer.analysisVersion }
+        let chosen = focus.selected.count == 1 ? people.first { $0.id.uuidString == focus.selected[0] } : nil
+        return Menu {
+            Button("Renomear pessoa", systemImage: "pencil") { renameTarget = chosen }
+                .disabled(chosen == nil)
+            Button(unnamedCount > 0 ? "Revisar rostos (\(unnamedCount))" : "Revisar rostos",
+                   systemImage: "person.crop.rectangle.stack") { panel = .faces }
+                .disabled(unnamedCount == 0)
+                .accessibilityIdentifier("albumReviewFaces")
+            if remaining > 0 && analysisRun == nil {
+                Button("Retomar análise das fotos", systemImage: "arrow.clockwise") { analysisRetry += 1 }
             }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 20, height: 44).contentShape(Rectangle())
         }
-        .padding(.vertical, side ? 14 : 0)
-        .padding(.bottom, side ? 0 : 10)
-        .eloSheetPanel(side ? .trailing : .bottom)
-    }
-
-    private func eloControls(_ focus: FocusController) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if focus.phase == .results {
-                FocusResultsBar(focus: focus)
-            } else {
-                if focus.people.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(album.photos.isEmpty ? "Junte as primeiras fotos" : "Ninguém nomeado ainda").font(.headline)
-                        Text("As pessoas nomeadas aparecem nos ramos da árvore.")
-                            .font(.subheadline).foregroundStyle(Elo.cream.opacity(0.74))
-                    }
-                    .foregroundStyle(Elo.cream)
-                } else {
-                    FocusChoosePanel(focus: focus) { id in renameTarget = people.first { $0.id.uuidString == id } }
-                }
-                controls(photoCount: 0)
-                analysisStatus
-            }
-        }
-        .animation(.snappy, value: focus.phase)
+        .menuStyle(.button)
+        .buttonStyle(GlassButtonStyle())
+        .accessibilityLabel("Mais opções")
     }
 
     private var selectionNames: String {
@@ -483,7 +403,11 @@ struct FusionAlbumPreview: View {
     private func header(canSearch: Bool) -> some View {
         HStack(spacing: 9) {
             if showingLibrary {
-                Button("Voltar à rede", systemImage: "chevron.left") { showingLibrary = false }
+                Button("Voltar à rede", systemImage: "chevron.left") {
+                    choosingPhotos = false
+                    chosenPhotos = []
+                    showingLibrary = false
+                }
                     .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
             } else if let closeAlbum {
                 Button("Voltar à árvore", systemImage: "chevron.left", action: closeAlbum)
@@ -502,13 +426,25 @@ struct FusionAlbumPreview: View {
                 .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
                 .accessibilityIdentifier("albumSearch")
             }
+            if let elo, !showingLibrary { eloMenu(elo) }
             if !album.photos.isEmpty && !showingLibrary {
                 Button("Todas as fotos", systemImage: "photo.on.rectangle.angled") { showingLibrary = true }
                     .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
                     .accessibilityIdentifier("albumPhotoLibrary")
             }
-            Button("Juntar fotos", systemImage: "plus") { panel = .photos }
-                .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+            if showingLibrary && !album.photos.isEmpty {
+                Button(choosingPhotos ? "Cancelar" : "Selecionar") {
+                    withAnimation(.snappy) {
+                        choosingPhotos.toggle()
+                        chosenPhotos = []
+                    }
+                }
+                .buttonStyle(GlassButtonStyle())
+            }
+            if !choosingPhotos {
+                Button("Importar fotos", systemImage: "plus") { panel = .photos }
+                    .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+            }
         }
         .padding(.horizontal, 18)
         .frame(height: Self.headerHeight)
@@ -517,11 +453,60 @@ struct FusionAlbumPreview: View {
 
     private func library(_ photos: [Photo]) -> some View {
         ScrollView {
-            AlbumPolaroidGrid(photos: photos, namespace: photoTransition) { photo in open(photo, in: photos) }
+            AlbumPolaroidGrid(photos: photos, namespace: photoTransition,
+                              chosen: choosingPhotos ? chosenPhotos : nil) { photo in
+                if choosingPhotos {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    let id = photo.localIdentifier
+                    if chosenPhotos.contains(id) { chosenPhotos.remove(id) } else { chosenPhotos.insert(id) }
+                } else {
+                    open(photo, in: photos)
+                }
+            }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 20)
         }
         .accessibilityIdentifier("albumLibraryGrid")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if choosingPhotos {
+                HStack {
+                    Text(chosenPhotos.isEmpty ? "Escolha as fotos"
+                         : chosenPhotos.count == 1 ? "1 foto escolhida" : "\(chosenPhotos.count) fotos escolhidas")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Tirar da rede", systemImage: "minus.circle", role: .destructive) { confirmingRemoval = true }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(chosenPhotos.isEmpty)
+                .confirmationDialog(chosenPhotos.count == 1 ? "Tirar esta foto da rede?" : "Tirar \(chosenPhotos.count) fotos da rede?",
+                                    isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                    Button("Tirar da rede", role: .destructive) {
+                        actions.removePhotos(chosenPhotos, from: album)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        chosenPhotos = []
+                        choosingPhotos = false
+                        undoNotice = UUID()
+                    }
+                    Button("Cancelar", role: .cancel) {}
+                } message: {
+                    Text(FusionAlbumActions.removalMessage(chosenPhotos, in: album))
+                }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    /// O que o visualizador pode fazer com as fotos desta rede.
+    private var photoEditing: PhotoEditing {
+        PhotoEditing(
+            warning: { FusionAlbumActions.removalMessage($0, in: album) },
+            remove: { actions.removePhotos($0, from: album) },
+            replace: { actions.replacePhoto($0, with: $1, in: album) },
+            date: { id in album.photos.first { $0.localIdentifier == id }?.date }
+        )
     }
 
     @ViewBuilder private var analysisStatus: some View {

@@ -1,11 +1,24 @@
+import PhotosUI
 import RedeKit
 import SwiftData
 import SwiftUI
 import UIKit
 
+/// O que a rede deixa fazer com as fotos abertas: tirar e substituir.
+struct PhotoEditing {
+    /// O aviso da confirmação (a foto fica na Galeria; quem só aparece nela sai da rede).
+    let warning: (Set<String>) -> String
+    let remove: (Set<String>) -> Void
+    /// Troca a primeira pela segunda (id da Galeria); falso se a nova não servir.
+    let replace: (String, String) -> Bool
+    let date: (String) -> Date?
+}
+
 struct PhotoViewer: View {
-    let ids: [String]
-    let dates: [String: Date]
+    /// As fotos mostradas: começam com as recebidas e mudam ao tirar ou substituir.
+    @State private var ids: [String]
+    @State private var dates: [String: Date]
+    let editing: PhotoEditing?
     let thumbnails: [String: UIImage]
     let polaroid: Bool
     /// A tela cheia aberta a partir de uma polaroid: foto inteira, sem filtro.
@@ -25,17 +38,29 @@ struct PhotoViewer: View {
     @State private var images = PhotoViewerImages()
     @State private var renameNotice: UUID?
     @State private var showingCounter = true
-    @Namespace private var originalZoom
+    @State private var confirmingRemoval = false
+    @State private var pickingReplacement = false
+    @State private var replacement: PhotosPickerItem?
+    @State private var replaceFailed = false
+    /// A última foto tirada, para o Desfazer recolocá-la no mesmo lugar.
+    @State private var removed: (id: String, index: Int)?
+    /// A transição entre a polaroid e a tela cheia (e o quadro de cada janela de foto, para ela sair dali).
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var zoom: ZoomSource?
+    @State private var zoomProgress: CGFloat = 0
+    @State private var windows: [String: CGRect] = [:]
     @Environment(\.verticalSizeClass) private var verticalSize
     /// Celular deitado: controles flutuando, a foto com a altura toda.
     private var landscape: Bool { verticalSize == .compact }
 
     init(
         ids: [String], dates: [String: Date], initialID: String,
-        thumbnails: [String: UIImage], polaroid: Bool = false, original: Bool = false, select: @escaping (String) -> Void, close: @escaping () -> Void
+        thumbnails: [String: UIImage], polaroid: Bool = false, original: Bool = false, editing: PhotoEditing? = nil,
+        select: @escaping (String) -> Void, close: @escaping () -> Void
     ) {
-        self.ids = ids
-        self.dates = dates
+        _ids = State(initialValue: ids)
+        _dates = State(initialValue: dates)
+        self.editing = editing
         self.thumbnails = thumbnails
         self.polaroid = polaroid
         self.original = original
@@ -68,9 +93,21 @@ struct PhotoViewer: View {
             }
         }
         // em pé, barras em cima e embaixo; deitado, os controles flutuam e a foto usa a altura toda
-        .safeAreaInset(edge: .top, spacing: 0) { if !landscape { topBar } }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if !landscape { bottomBar } }
-        .overlay { if landscape { landscapeControls } }
+        // a tela cheia usa a tela inteira (é onde a transição da polaroid termina), com os botões por cima
+        .ignoresSafeArea(.container, edges: original ? .all : [])
+        .safeAreaInset(edge: .top, spacing: 0) { if !landscape && !original { topBar } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !landscape && !original { bottomBar } }
+        .overlay {
+            if landscape {
+                landscapeControls
+            } else if original {
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer(minLength: 0)
+                    bottomBar
+                }
+            }
+        }
         .task(id: currentID) {
             // o contador aparece ao abrir e a cada troca de foto, e some sozinho
             guard transientCaption else { return }
@@ -98,11 +135,24 @@ struct PhotoViewer: View {
             printed = await PolaroidFilter.print(full, id: currentID, faces: faces)
         }
         .fullScreenCover(isPresented: $showingOriginal) {
-            // a foto original cresce a partir da janela da polaroid (o filtro e o reflexo ficam para
-            // trás) e, ao fechar, encolhe de volta para a polaroid da foto em que se parou
-            PhotoPresentation(sourceID: currentID, namespace: originalZoom) { dismiss in
-                PhotoViewer(ids: ids, dates: dates, initialID: currentID, thumbnails: thumbnails, original: true,
-                            select: { currentID = $0 }, close: dismiss)
+            // entra e sai sem animação do sistema: quem anima é o `OriginalZoom`, saindo do recorte exato
+            // da polaroid
+            PhotoViewer(ids: ids, dates: dates, initialID: currentID, thumbnails: thumbnails, original: true,
+                        select: { currentID = $0 }, close: closeOriginal)
+        }
+        .photosPicker(isPresented: $pickingReplacement, selection: $replacement,
+                      matching: .all(of: [.images, .not(.screenshots)]), photoLibrary: .shared())
+        .onChange(of: replacement) { _, item in if item != nil { replaceCurrent(with: item) } }
+        .alert("Essa foto não pode entrar na rede", isPresented: $replaceFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("A rede só guarda fotos em que aparecem pessoas.")
+        }
+        .overlay {
+            if let zoom {
+                OriginalZoom(progress: zoomProgress, image: zoom.image, print: zoom.print,
+                             crop: zoom.crop, window: zoom.window)
+                    .allowsHitTesting(false)
             }
         }
         .onChange(of: currentID) { _, id in
@@ -116,6 +166,92 @@ struct PhotoViewer: View {
             if !Task.isCancelled { renameNotice = nil }
         }
         .onDisappear { images.cancel() }
+    }
+
+    private func removeCurrent() {
+        guard let editing, let index = ids.firstIndex(of: currentID) else { return }
+        let id = currentID
+        editing.remove([id])
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if ids.count == 1 { return close() }
+        ids.remove(at: index)
+        currentID = ids[min(index, ids.count - 1)]
+        removed = (id, index)
+    }
+
+    private func undoRemoval(_ last: (id: String, index: Int)) {
+        Undo.manager.undo()
+        context.processPendingChanges()
+        if !ids.contains(last.id) { ids.insert(last.id, at: min(last.index, ids.count)) }
+        currentID = last.id
+        removed = nil
+    }
+
+    private func replaceCurrent(with item: PhotosPickerItem?) {
+        replacement = nil
+        guard let editing, let newID = item?.itemIdentifier, let index = ids.firstIndex(of: currentID) else { return }
+        guard editing.replace(currentID, newID) else { return replaceFailed = true }
+        removed = nil
+        if let existing = ids.firstIndex(of: newID) {
+            ids.remove(at: index)
+            currentID = ids[existing > index ? existing - 1 : existing]
+        } else {
+            ids[index] = newID
+            if let date = editing.date(newID) { dates[newID] = date }
+            currentID = newID
+        }
+    }
+
+    private static let zoomDuration = 0.6
+
+    private func zoomSource() -> ZoomSource? {
+        guard let image = images.photos[currentID] ?? thumbnails[currentID], let window = windows[currentID],
+              window.width > 1 else { return nil }
+        let crop = FaceFraming.crop(imageSize: image.size, faces: faceBoxes(currentID))
+        let print = PolaroidFilter.cached(image, id: currentID, faces: faceBoxes(currentID)) ?? printed
+        return ZoomSource(image: image, print: print, crop: crop, window: window)
+    }
+
+    /// A foto sai do recorte da janela da polaroid e cresce até a tela cheia; só então a tela cheia entra.
+    private func openOriginal() {
+        guard !reduceMotion, let source = zoomSource() else {
+            // sem a foto carregada (ou com Reduzir Movimento) entra direto, sem subir de baixo
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { showingOriginal = true }
+            return
+        }
+        zoomProgress = 0
+        zoom = source
+        withAnimation(.easeInOut(duration: Self.zoomDuration)) {
+            zoomProgress = 1
+        } completion: {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { showingOriginal = true }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(80))
+                zoom = nil
+            }
+        }
+    }
+
+    /// O caminho de volta: a tela cheia sai na hora e a foto encolhe para a polaroid em que se parou.
+    private func closeOriginal() {
+        var still = Transaction()
+        still.disablesAnimations = true
+        guard !reduceMotion, let source = zoomSource() else {
+            withTransaction(still) { showingOriginal = false }
+            return
+        }
+        zoomProgress = 1
+        zoom = source
+        withTransaction(still) { showingOriginal = false }
+        withAnimation(.easeInOut(duration: Self.zoomDuration)) {
+            zoomProgress = 0
+        } completion: {
+            zoom = nil
+        }
     }
 
     /// Polaroid e tela cheia: o contador só aparece de passagem (a data fica na tarja da polaroid).
@@ -169,6 +305,23 @@ struct PhotoViewer: View {
                     .accessibilityHint("Preparando a foto")
                 }
             }
+            if polaroid, editing != nil {
+                Menu {
+                    Button("Substituir foto…", systemImage: "arrow.triangle.2.circlepath") { pickingReplacement = true }
+                    Button("Tirar da rede", systemImage: "minus.circle", role: .destructive) { confirmingRemoval = true }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 20, height: 44).contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(GlassButtonStyle())
+                .accessibilityLabel("Mais opções")
+                .confirmationDialog("Tirar esta foto da rede?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                    Button("Tirar da rede", role: .destructive) { removeCurrent() }
+                    Button("Cancelar", role: .cancel) {}
+                } message: {
+                    Text(editing?.warning([currentID]) ?? "")
+                }
+            }
             PhotoCloseButton(action: close)
         }
         // margens do HIG: 16 pt das laterais e do topo
@@ -177,7 +330,14 @@ struct PhotoViewer: View {
     }
 
     @ViewBuilder private var undoButton: some View {
-        if renameNotice != nil, Undo.manager.canUndo,
+        if let removed {
+            Button("Desfazer", systemImage: "arrow.uturn.backward") { undoRemoval(removed) }
+                .buttonStyle(GlassButtonStyle())
+                .task(id: removed.id) {
+                    try? await Task.sleep(for: .seconds(6))
+                    if !Task.isCancelled { self.removed = nil }
+                }
+        } else if renameNotice != nil, Undo.manager.canUndo,
            Undo.manager.undoActionName == String(localized: "Renomear") {
             Button("Desfazer", systemImage: "arrow.uturn.backward") {
                 Undo.manager.undo()
@@ -249,11 +409,11 @@ struct PhotoViewer: View {
                                    caption: dates[id].map(PhotoCaption.short)) {
                         ZStack {
                             PolaroidPrint(id: id, image: full, faces: faceBoxes(id))
-                                .matchedTransitionSource(id: id, in: originalZoom)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { windows[id] = $0 }
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     CoachTips.shared.complete(.openOriginal)
-                                    showingOriginal = true
+                                    openOriginal()
                                 }
                             if showingFaces, id == currentID, let full {
                                 // a cópia é um quadrado; os rostos seguem o mesmo recorte
@@ -286,7 +446,7 @@ struct PhotoViewer: View {
         .tag(id)
         // Hidden faces keep the page one adjustable element (VoiceOver pages by swiping up/down).
         .accessibilityElement(children: showingFaces ? .contain : .ignore)
-        .accessibilityAction(named: Text("Ver foto original")) { if polaroid { showingOriginal = true } }
+        .accessibilityAction(named: Text("Ver foto original")) { if polaroid { openOriginal() } }
         .accessibilityLabel(PhotoCaption.label(dates[id]))
         .accessibilityValue("\((ids.firstIndex(of: id) ?? 0) + 1) de \(ids.count)")
         .accessibilityAdjustableAction { direction in
@@ -486,6 +646,75 @@ private struct PolaroidPrint: View {
 }
 
 /// A polaroid da tela cheia: moldura padrão, sem nada escrito. Arrastar a faixa de baixo a inclina.
+private struct ZoomSource {
+    let image: UIImage
+    /// A cópia filtrada, como aparece na polaroid: começa por cima e some no caminho.
+    let print: UIImage?
+    /// O recorte da polaroid, em frações da foto (0...1).
+    let crop: CGRect
+    /// A janela da polaroid na tela.
+    let window: CGRect
+}
+
+/// Entre a polaroid e a tela cheia: a foto original começa exatamente no recorte e no lugar da janela da
+/// polaroid e cresce até caber na tela inteira, enquanto o recorte se abre, o filtro some e o fundo escurece.
+/// Nada salta de posição.
+private struct OriginalZoom: View, Animatable {
+    var progress: CGFloat
+    let image: UIImage
+    let print: UIImage?
+    let crop: CGRect
+    let window: CGRect
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let p = min(max(progress, 0), 1)
+            let size = image.size
+            // começo: a parte recortada da foto ocupa a janela
+            let scale = window.width / max(crop.width * size.width, 1)
+            let start = CGRect(x: window.minX - crop.minX * size.width * scale,
+                               y: window.minY - crop.minY * size.height * scale,
+                               width: size.width * scale, height: size.height * scale)
+            // fim: a foto inteira, centralizada como na tela cheia
+            let end = PhotoFit.rect(imageSize: size, viewport: geometry.size)
+            let photo = Self.mix(start, end, p)
+            let visible = Self.mix(window, end, p)
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(Double(p))
+                Image(uiImage: image)
+                    .resizable()
+                    .frame(width: photo.width, height: photo.height)
+                    .offset(x: photo.minX, y: photo.minY)
+                    .mask(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 6 * (1 - p), style: .continuous)
+                            .frame(width: visible.width, height: visible.height)
+                            .offset(x: visible.minX, y: visible.minY)
+                    }
+                if let print {
+                    Image(uiImage: print)
+                        .resizable()
+                        .frame(width: visible.width, height: visible.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 6 * (1 - p), style: .continuous))
+                        .offset(x: visible.minX, y: visible.minY)
+                        .opacity(Double(1 - min(1, p * 2.2)))
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+        }
+        .ignoresSafeArea()
+    }
+
+    private static func mix(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
+        CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+               width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+    }
+}
+
 private struct ViewerPolaroid<Content: View>: View {
     let width: CGFloat
     /// A data, escrita no meio da tarja branca.

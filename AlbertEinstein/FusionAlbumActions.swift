@@ -55,8 +55,46 @@ struct FusionAlbumActions {
         guard remaining > 0 else { return 0 }
         let added = Array(newPhotos(photos, excluding: Set(album.photos.map(\.localIdentifier))).prefix(remaining))
         guard !added.isEmpty else { return 0 }
-        trackUndo("Juntar fotos") { attach(added, to: album) }
+        trackUndo("Importar fotos") { attach(added, to: album) }
         return added.count
+    }
+
+    /// Tira fotos da rede. Elas continuam na Galeria (e nas outras redes em que estiverem).
+    func removePhotos(_ ids: Set<String>, from album: Album) {
+        guard !album.isDeleted, !ids.isEmpty else { return }
+        trackUndo("Tirar da rede") { album.photos.removeAll { ids.contains($0.localIdentifier) } }
+    }
+
+    /// Troca uma foto por outra escolhida na Galeria. Falha se a nova não tiver pessoas.
+    func replacePhoto(_ oldID: String, with newID: String, in album: Album) -> Bool {
+        guard !album.isDeleted, oldID != newID, let photo = try? pickedPhotos([newID]).first else { return false }
+        trackUndo("Substituir foto") {
+            album.photos.removeAll { $0.localIdentifier == oldID }
+            if !album.photos.contains(where: { $0.localIdentifier == newID }) { attach([photo], to: album) }
+        }
+        return true
+    }
+
+    /// O aviso da confirmação: a foto fica na Galeria e quem só aparece nela sai da rede.
+    static func removalMessage(_ ids: Set<String>, in album: Album) -> String {
+        let one = ids.count == 1
+        var text = one ? String(localized: "A foto continua na sua Galeria.")
+                       : String(localized: "As fotos continuam na sua Galeria.")
+        let staying = Set(album.photos.filter { !ids.contains($0.localIdentifier) }
+            .flatMap { $0.faces.filter { !$0.isDeleted }.compactMap { $0.person?.id } })
+        var leaving: [Person] = []
+        for person in album.photos.filter({ ids.contains($0.localIdentifier) })
+            .flatMap({ $0.faces.filter { !$0.isDeleted }.compactMap(\.person) })
+            where !staying.contains(person.id) && !leaving.contains(where: { $0.id == person.id }) {
+            leaving.append(person)
+        }
+        guard !leaving.isEmpty else { return text }
+        let names = ListFormatter.localizedString(byJoining: leaving.map { $0.isOwner ? String(localized: "Você") : $0.name })
+        let place = one ? String(localized: "nesta foto") : String(localized: "nestas fotos")
+        text += " " + (leaving.count == 1
+            ? String(localized: "\(names) só aparece \(place) e vai sair da rede.")
+            : String(localized: "\(names) só aparecem \(place) e vão sair da rede."))
+        return text
     }
 
     private func newPhotos(_ photos: [Photo], excluding existingIDs: Set<String>) -> [Photo] {

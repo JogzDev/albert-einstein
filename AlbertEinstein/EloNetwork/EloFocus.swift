@@ -74,20 +74,32 @@ final class FocusController {
 
     /// Espaço coberto no topo e no pé da tela, em pontos.
     private static let topSpace: Float = 150
-    /// Embaixo: só a alça com o painel recolhido; o painel inteiro quando aberto.
-    private var bottomSpace: Float { panelOpen ? (phase == .choosing ? 260 : 150) : 70 }
-    /// O painel de pessoas (ou dos resultados) está aberto pela alça?
-    var panelOpen = false {
-        didSet {
-            guard panelOpen != oldValue, let scene else { return }
-            fit(scene)
-        }
-    }
+    /// Embaixo: a lupa, as bolinhas da seleção e o botão das fotos.
+    private static let bottomSpace: Float = 100
     /// Largura da coluna de controles à direita (celular deitado); 0 em pé.
     var sidePanel: Float = 0 {
         didSet {
             guard sidePanel != oldValue, let scene else { return }
             fit(scene)
+        }
+    }
+
+    /// A rede está sendo mexida (arrastada, com zoom, ou abrindo e fechando as fotos): a seleção
+    /// do pé da tela some e só volta depois de 1,5 s parada.
+    private(set) var moving = false
+    @ObservationIgnored private var lastMove = ContinuousClock.now
+    @ObservationIgnored private var movingTask: Task<Void, Never>?
+
+    func networkMoved() {
+        lastMove = .now
+        guard !moving else { return }
+        moving = true
+        movingTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let wait = Duration.seconds(1.5) - (ContinuousClock.now - self.lastMove)
+                if wait <= .zero { self.moving = false; return }
+                try? await Task.sleep(for: wait)
+            }
         }
     }
 
@@ -116,8 +128,9 @@ final class FocusController {
 
     func close() {
         fitTask?.cancel()
+        movingTask?.cancel()
+        moving = false
         scene = nil
-        panelOpen = false       // cada rede abre limpa, com o painel recolhido
         data = FocusData()
         faces = [:]
         photoFaces = [:]
@@ -151,11 +164,10 @@ final class FocusController {
     }
 
     private func fit(_ s: MemoryScene) {
-        // deitado (tela baixa), os controles ficam na coluna ou recolhidos na alça da direita:
-        // em cima só o título, embaixo quase nada
+        // deitado (tela baixa): em cima só o título, embaixo a fileira da busca
         let lying = sidePanel > 0 || s.viewSize.y < 520
         s.insetTop = lying ? 70 : Self.topSpace
-        s.insetBottom = lying ? 20 : bottomSpace
+        s.insetBottom = lying ? 70 : Self.bottomSpace
         s.insetRight = sidePanel
         s.coreLift = max(0, (s.insetBottom - s.insetTop) / 2)
         s.autoFit = true
@@ -183,6 +195,7 @@ final class FocusController {
     func confirm() {
         guard !selected.isEmpty, !resultPhotos.isEmpty, !switching, let s = scene else { return }
         phase = .results
+        networkMoved()
         clearHighlight(s)
         addPhotos(resultPhotos, for: Set(selected), to: s)
         setFocus(on: true, s)
@@ -194,6 +207,7 @@ final class FocusController {
     func backToChoosing() {
         guard phase == .results, !switching, let s = scene else { return }
         phase = .choosing
+        networkMoved()
         clearHighlight(s)
         if let base {
             s.endDrag()

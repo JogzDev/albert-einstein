@@ -153,6 +153,7 @@ private struct EloNodes: View, Equatable {
                     panStart = scene.cam
                     scene.autoFit = false
                 }
+                focus.networkMoved()
                 let delta = SIMD2<Float>(Float(v.translation.width), Float(v.translation.height))
                 scene.cam = (panStart ?? scene.cam) - delta / scene.zoom
             }
@@ -166,6 +167,7 @@ private struct EloNodes: View, Equatable {
                     zoomStart = scene.zoom
                     scene.autoFit = false
                 }
+                focus.networkMoved()
                 scene.zoom = min(max((zoomStart ?? 1) * Float(v.magnification), MemoryScene.minZoom), 3)
             }
             .onEnded { _ in
@@ -354,125 +356,289 @@ private struct PhotoChip: View {
 
 // MARK: - Escolher pessoas
 
-/// Painel de baixo enquanto escolhe: busca, pessoas e o botão para ver as fotos.
-struct FocusChoosePanel: View {
+/// O pé da rede: a lupa à esquerda, a seleção atual no meio e, à direita, o botão que abre ou fecha
+/// as fotos. A lupa sobe a barra de busca com o teclado; ao digitar, as sugestões aparecem acima dela.
+/// Tocar numa sugestão leva a bolinha da pessoa para a seleção; tocar na bolinha a tira de lá.
+struct FocusSearchBar: View {
     let focus: FocusController
-    var rename: (String) -> Void
     @State private var query = ""
-    @FocusState private var searching: Bool
+    @State private var typing = false
+    @FocusState private var fieldFocused: Bool
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // as pessoas ficam acima da busca: a busca filtra o carrossel (autocompletar)
-            let matches = focus.people(matching: query)
-            if matches.isEmpty {
-                Text("Nenhuma pessoa encontrada").font(.footnote).foregroundStyle(Elo.cream.opacity(0.72))
-                    .frame(minHeight: 44)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(matches) { person in chip(person) }
-                    }
-                    .padding(.bottom, 5)
-                }
-                .scrollIndicators(.hidden)
-            }
-
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.6))
-                    TextField("Buscar pessoa", text: $query)
-                        .focused($searching)
-                        .submitLabel(.done)
-                        .onSubmit { searching = false }
-                        .foregroundStyle(Elo.cream)
-                        .accessibilityIdentifier("albumSearchInput")
-                    if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(Elo.cream.opacity(0.65))
-                                .frame(minWidth: 44, minHeight: 44)
+        Group {
+            if typing {
+                let lying = verticalSize == .compact
+                let searched = !query.trimmingCharacters(in: .whitespaces).isEmpty
+                let matches = Array(focus.people(matching: query).prefix(lying ? 8 : 5))
+                VStack(spacing: 10) {
+                    // deitado, o teclado deixa pouca altura: as sugestões viram uma fileira só
+                    // e as bolinhas ficam de fora (quem já está escolhido aparece com o ✓)
+                    if searched {
+                        Group {
+                            if lying { suggestionRow(matches) } else { suggestions(matches) }
                         }
-                        .accessibilityLabel("Limpar busca")
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                    if !lying, !focus.selected.isEmpty { balls(compact: false) }
+                    field
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .font(.subheadline)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-                .background(Capsule().fill(.white.opacity(0.08)))
-                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
-
-                if focus.selected.count == 1, let id = focus.selected.first {
-                    Button { rename(id) } label: { EloRoundIcon(symbol: "pencil") }
-                        .buttonStyle(EloRaisedPressStyle())
-                        .accessibilityLabel("Renomear pessoa")
+                // deitado, a busca não se estica pela tela toda
+                .frame(maxWidth: lying ? 520 : .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 10) {
+                    if focus.phase == .choosing, !focus.people.isEmpty { searchButton }
+                    // a fileira para antes do botão da direita, esfumaçando; some enquanto a rede é mexida
+                    balls(compact: true)
+                        .opacity(focus.moving ? 0 : 1)
+                        .allowsHitTesting(!focus.moving)
+                        .animation(.easeInOut(duration: 0.35), value: focus.moving)
+                    photosButton
                 }
             }
         }
+        .animation(.snappy, value: typing)
+        .animation(.snappy, value: query.isEmpty)
+        .animation(.snappy, value: focus.selected)
+        .animation(.snappy, value: focus.phase)
+        .onChange(of: fieldFocused) { _, focused in
+            if !focused { closeSearch() }
+        }
+        .onChange(of: focus.phase) { _, phase in
+            if phase != .choosing { closeSearch() }
+        }
     }
 
-    private func chip(_ person: FocusPerson) -> some View {
-        let selected = focus.selected.contains(person.id)
-        return Button {
+    // MARK: Botões
+
+    private var searchButton: some View {
+        Button {
             UISelectionFeedbackGenerator().selectionChanged()
-            withAnimation(.snappy) { focus.toggle(person.id) }
+            typing = true
         } label: {
-            HStack(spacing: 8) {
-                PersonInitials(person: person, size: 28)
-                    .frame(width: 28, height: 28)
-                    .background(Color(hex: person.colorHex).opacity(0.85), in: Circle())
-                    .overlay { FaceFill(face: focus.faces[person.id]) }
-                    .overlay(Circle().strokeBorder(Color(hex: person.colorHex), lineWidth: 1.5))
-                Text(person.name).font(.subheadline.weight(.semibold))
-                Text(focus.count(for: person.id), format: .number).font(.caption)
-                if selected { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
-            }
-            .foregroundStyle(Elo.cream)
-            .padding(.leading, 8).padding(.trailing, 14)
-            .frame(minHeight: 44)
-            .eloRaisedControl(Capsule())
+            EloRoundIcon(symbol: "magnifyingglass", size: 56)
         }
         .buttonStyle(EloRaisedPressStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel("Buscar pessoa")
+        .accessibilityIdentifier("albumSearch")
+        .transition(.scale.combined(with: .opacity))
     }
-}
 
-// MARK: - Vendo as fotos
-
-/// Barra de baixo com as fotos à mostra: quem foi escolhido e o X que traz tudo de volta.
-struct FocusResultsBar: View {
-    let focus: FocusController
-
-    var body: some View {
-        let n = focus.resultPhotos.count
-        let names = focus.selected.compactMap { focus.person($0)?.name }
-
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(names.joined(separator: ", "))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(n == 1 ? "1 foto" : "\(n) fotos")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-            Spacer(minLength: 0)
+    /// Escolhendo: abre a rede de fotos de quem está na seleção. Com as fotos à mostra: o X que
+    /// volta a escolher, sem perder a seleção.
+    @ViewBuilder private var photosButton: some View {
+        if focus.phase == .results {
             Button {
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                 focus.backToChoosing()
             } label: {
-                EloRoundIcon(symbol: "xmark")
+                EloRoundIcon(symbol: "xmark", size: 56)
             }
             .buttonStyle(EloRaisedPressStyle())
             .disabled(focus.switching)
-            .accessibilityLabel("Trazer todos de volta")
+            .accessibilityLabel("Fechar a rede de fotos")
             .accessibilityIdentifier("albumCloseConnections")
+            .transition(.scale.combined(with: .opacity))
+        } else if !focus.selected.isEmpty {
+            let count = focus.resultPhotos.count
+            Button {
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                focus.confirm()
+            } label: {
+                EloRoundIcon(symbol: "point.3.filled.connected.trianglepath.dotted", size: 56)
+            }
+            .buttonStyle(EloRaisedPressStyle())
+            .disabled(count == 0 || focus.switching)
+            .accessibilityLabel(count == 1 ? "Ver 1 foto" : "Ver \(count) fotos")
+            .accessibilityIdentifier("albumConnections")
+            .transition(.scale.combined(with: .opacity))
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
-        .background(.white.opacity(0.07), in: Capsule())
+    }
+
+    // MARK: Seleção
+
+    /// Só quem está escolhido, na ordem em que entrou. Fora da busca, menores e um pouco
+    /// sobrepostas, com a ponta da direita sumindo num degradê.
+    private func balls(compact: Bool) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: compact ? -9 : 8) {
+                ForEach(focus.selected.compactMap(focus.person), id: \.id) { person in
+                    ball(person, size: compact ? 34 : 44)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .padding(.vertical, 6)
+            .padding(.leading, 2)
+            .padding(.trailing, compact ? 28 : 2)       // a última não para debaixo do degradê
+        }
+        .scrollIndicators(.hidden)
+        .defaultScrollAnchor(.leading)      // começa pela primeira; o resto esfumaça junto ao botão
+        .mask {
+            HStack(spacing: 0) {
+                Rectangle()
+                if compact {
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 32)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func ball(_ person: FocusPerson, size: CGFloat) -> some View {
+        let canRemove = focus.phase == .choosing
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            focus.toggle(person.id)
+        } label: {
+            face(person, size: size)
+                .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: size < 40 ? 1.5 : 2))
+                .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+        }
+        .buttonStyle(EloRaisedPressStyle())
+        .allowsHitTesting(canRemove)
+        .accessibilityLabel(person.name)
+        .accessibilityHint(canRemove ? "Tira da seleção" : "")
+    }
+
+    private func face(_ person: FocusPerson, size: CGFloat) -> some View {
+        PersonInitials(person: person, size: size)
+            .frame(width: size, height: size)
+            .background(Color(hex: person.colorHex).opacity(0.85), in: Circle())
+            .overlay { FaceFill(face: focus.faces[person.id]) }
+            .clipShape(Circle())
+    }
+
+    // MARK: Busca
+
+    private var field: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.6))
+            TextField("Buscar pessoa", text: $query)
+                .focused($fieldFocused)
+                .submitLabel(.done)
+                .autocorrectionDisabled()
+                .onSubmit { fieldFocused = false }
+                .foregroundStyle(Elo.cream)
+                .accessibilityIdentifier("albumSearchInput")
+                .onAppear { fieldFocused = true }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Elo.cream.opacity(0.65))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Limpar busca")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 50)
+        .background {
+            Capsule().fill(.thinMaterial)
+            Capsule().fill(Elo.panel.opacity(0.62))
+        }
+        .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private func suggestions(_ matches: [FocusPerson]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(spacing: 0) {
+            if matches.isEmpty {
+                Text("Nenhuma pessoa encontrada")
+                    .font(.subheadline)
+                    .foregroundStyle(Elo.cream.opacity(0.72))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+            } else {
+                ForEach(Array(matches.enumerated()), id: \.element.id) { index, person in
+                    if index > 0 { Divider().overlay(.white.opacity(0.08)).padding(.leading, 60) }
+                    suggestion(person)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .background {
+            shape.fill(.thinMaterial)
+            shape.fill(Elo.panel.opacity(0.62))
+        }
+        .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
+    }
+
+    /// Deitado: as sugestões numa fileira de cápsulas, logo acima da barra.
+    private func suggestionRow(_ matches: [FocusPerson]) -> some View {
+        Group {
+            if matches.isEmpty {
+                Text("Nenhuma pessoa encontrada")
+                    .font(.subheadline)
+                    .foregroundStyle(Elo.cream.opacity(0.8))
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background { Capsule().fill(.thinMaterial); Capsule().fill(Elo.panel.opacity(0.62)) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(matches) { person in
+                            let chosen = focus.selected.contains(person.id)
+                            Button { pick(person) } label: {
+                                HStack(spacing: 8) {
+                                    face(person, size: 30)
+                                    Text(person.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    if chosen { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                                }
+                                .foregroundStyle(Elo.cream)
+                                .padding(.leading, 7).padding(.trailing, 14)
+                                .frame(minHeight: 44)
+                                .background { Capsule().fill(.thinMaterial); Capsule().fill(Elo.panel.opacity(0.62)) }
+                                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    private func pick(_ person: FocusPerson) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        if !focus.selected.contains(person.id) { focus.toggle(person.id) }
+        query = ""
+    }
+
+    private func suggestion(_ person: FocusPerson) -> some View {
+        let chosen = focus.selected.contains(person.id)
+        let count = focus.count(for: person.id)
+        return Button {
+            pick(person)
+        } label: {
+            HStack(spacing: 12) {
+                face(person, size: 34)
+                    .overlay(Circle().strokeBorder(Color(hex: person.colorHex), lineWidth: 1.5))
+                Text(person.name).font(.body.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(count == 1 ? "1 foto" : "\(count) fotos")
+                    .font(.footnote).foregroundStyle(Elo.cream.opacity(0.65))
+                if chosen { Image(systemName: "checkmark").font(.footnote.weight(.bold)) }
+            }
+            .foregroundStyle(Elo.cream)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private func closeSearch() {
+        fieldFocused = false
+        query = ""
+        typing = false
     }
 }
 #endif
