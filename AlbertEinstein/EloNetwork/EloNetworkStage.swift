@@ -268,6 +268,7 @@ final class EloNetworkStage: NSObject {
         drawer.step(viewSize: SIMD2(Float(view.bounds.width), Float(view.bounds.height)),
                     pixelScale: Float(min(view.contentScaleFactor, Self.maximumEffectScale)))
         applyTreeAlpha(network.treeAlpha)
+        fadeCompanions(network.treeAlpha)
 
         // a camada de bolinhas e fotos só é avisada quando o desenho dela muda
         network.updateCompact()
@@ -308,6 +309,19 @@ final class EloNetworkStage: NSObject {
     }
 
     // MARK: Árvore transparente no foco
+
+    /// Os vagalumes em volta da árvore: somem por inteiro enquanto ela fica transparente (fotos à mostra)
+    /// e voltam com ela.
+    var companions: SCNNode?
+
+    private func fadeCompanions(_ treeAlpha: Float) {
+        guard let companions else { return }
+        let fade = CGFloat(min(max((treeAlpha - Self.focusedTreeAlpha) / (1 - Self.focusedTreeAlpha), 0), 1))
+        if abs(companions.opacity - fade) > 0.002 { companions.opacity = fade }
+    }
+
+    /// A transparência da árvore com as fotos à mostra (`FocusController.setFocus`).
+    private static let focusedTreeAlpha: Float = 0.22
 
     private func applyTreeAlpha(_ alpha: Float) {
         guard abs(alpha - treeAlpha) > 0.002 else { return }

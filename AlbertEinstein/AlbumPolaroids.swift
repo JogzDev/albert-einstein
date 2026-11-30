@@ -22,6 +22,8 @@ struct PolaroidGrassBackdrop: View {
 struct AlbumPolaroidGrid: View {
     let photos: [Photo]
     let namespace: Namespace.ID
+    /// Escolhendo fotos: as marcadas (nil fora desse modo).
+    var chosen: Set<String>? = nil
     let open: (Photo) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,9 +46,22 @@ struct AlbumPolaroidGrid: View {
                             }
                         }
                         .shadow(color: .black.opacity(0.48), radius: 7, y: 4)
+                        .opacity(chosen.map { $0.contains(photo.localIdentifier) ? 1 : 0.6 } ?? 1)
+                        .overlay(alignment: .topTrailing) {
+                            if let chosen {
+                                let on = chosen.contains(photo.localIdentifier)
+                                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                    .font(.title2)
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(on ? Color.black : .white, on ? BotanicalStyle.sage : .black.opacity(0.35))
+                                    .padding(6)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(PhotoCaption.label(photo.date))
+                .accessibilityAddTraits(chosen?.contains(photo.localIdentifier) == true ? .isSelected : [])
                 .matchedTransitionSource(id: photo.localIdentifier, in: namespace)
             }
         }

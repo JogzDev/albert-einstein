@@ -153,7 +153,7 @@ final class FocusController {
         s.insetTop = isLandscape ? 70 : 150
         s.insetBottom = isLandscape ? 70 : 100
         s.coreLift = max(0, (s.insetBottom - s.insetTop) / 2)
-        s.anchorCore = phase == .choosing
+        s.anchorCore = true     // a árvore fica no centro também com as fotos à mostra
         s.autoFit = true
     }
 
@@ -171,11 +171,11 @@ final class FocusController {
 
     func toggle(_ personID: String) {
         guard phase == .choosing else { return }
+        // tocar soma a pessoa à seleção (ou a tira, se já estava), tenha ela fotos em comum ou não
         if let index = selected.firstIndex(of: personID) {
             selected.remove(at: index)
         } else {
-            let companions = sharedPhotos[personID, default: [:]]
-            selected = selected.filter { companions[$0] != nil } + [personID]
+            selected.append(personID)
         }
         updateDimming()
     }
@@ -322,11 +322,8 @@ final class FocusController {
         // as pessoas à mostra, sempre na mesma ordem: a mesma seleção dá a mesma rede
         let shown = personNodes.filter { people.contains($0.key) }.map(\.value).sorted()
         let index = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($0.element, $0.offset) })
-        let positions = EloPhotoSlots.peopleInFocus(shown.count)
-        for (nodeID, position) in zip(shown, positions) {
-            let node = s.nodes[nodeID]
-            node.target = node.pos == position ? nil : position
-        }
+        // as pessoas ficam onde estão, no anel em volta da árvore
+        let positions = shown.map { s.nodes[$0].pos }
         let entries: [(photo: FocusPhoto, people: [Int])] = photos.prefix(MemoryScene.maxNodes - base.nodes)
             .compactMap { photo in
                 let ids = photo.people.filter(people.contains).compactMap { personNodes[$0] }

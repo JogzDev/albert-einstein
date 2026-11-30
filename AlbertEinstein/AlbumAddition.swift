@@ -65,7 +65,7 @@ struct AlbumAddition: View {
                 .padding(18)
             }
             .background { BotanicalPaper().ignoresSafeArea() }
-            .navigationTitle(startsWithPeople && mode == .people ? "Revisar rostos" : "Juntar fotos")
+            .navigationTitle(startsWithPeople && mode == .people ? "Revisar rostos" : "Importar fotos")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
                 if let review {

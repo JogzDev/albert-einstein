@@ -1,40 +1,26 @@
 import Foundation
 import simd
 
-/// Lugares das fotos, calculados de uma vez: vagas com folga entre si, fora das pessoas e da árvore,
-/// e cada foto na vaga livre mais perto de quem aparece nela. Sem simulação de forças.
+/// Lugares das fotos, calculados de uma vez: vagas com folga entre si e fora das pessoas, e cada foto na
+/// vaga livre mais perto de quem aparece nela. O miolo da rede também vale (a árvore e os vagalumes somem
+/// com as fotos à mostra); só o ponto exato do centro não é vaga. Sem simulação de forças.
 nonisolated enum EloPhotoSlots {
     /// Distâncias nas unidades da rede.
     private static let gap: Float = 68            // entre duas fotos (uma polaroid tem uns 50 × 61)
     private static let personClear: Float = 66    // da foto ao centro de uma pessoa
-    private static let treeClear: Float = 96      // da foto ao centro da árvore
-
-    /// Arrange the selected portraits independently of the full album's outer ring.
-    static func peopleInFocus(_ count: Int) -> [SIMD2<Float>] {
-        guard count > 0 else { return [] }
-        if count == 1 { return [.zero] }
-        let radius = max(142, 112 * Float(count) / (2 * .pi))
-        let start: Float = count == 2 ? .pi : -.pi / 2 + .pi / Float(count)
-        return (0..<count).map { index in
-            let angle = start + Float(index) * 2 * .pi / Float(count)
-            return SIMD2(cos(angle), sin(angle)) * radius
-        }
-    }
 
     /// `people`: posição de cada pessoa à mostra. `photos`: os índices de `people` em cada foto
     /// (o primeiro é a pessoa de onde ela brota). Devolve um lugar por foto, na mesma ordem.
     static func layout(people: [SIMD2<Float>], photos: [[Int]]) -> [SIMD2<Float>] {
         guard !photos.isEmpty, !people.isEmpty else { return [] }
         let shared = photos.indices.filter { photos[$0].count > 1 }
-        let centerPhoto = shared.max { (photos[$0].count, -$0) < (photos[$1].count, -$1) }
-        let toPlace = photos.indices.filter { $0 != centerPhoto }
-        guard !toPlace.isEmpty else { return [.zero] }
+        let toPlace = Array(photos.indices)
         let ringIn = people.map { simd_length($0) }.min() ?? 250
         let ringOut = people.map { simd_length($0) }.max() ?? 320
 
         // poucas fotos para muito miolo: mais folga entre elas, para ocuparem o espaço
-        let inner = max(ringIn - 30, treeClear + gap)
-        let area = Float.pi * (inner * inner - treeClear * treeClear)
+        let inner = max(ringIn - 30, gap)
+        let area = Float.pi * inner * inner
         var spacing = min(max((area / Float(max(shared.count, 1))).squareRoot() * 0.8, gap), 112)
 
         // o que cada foto gostaria: entre as pessoas dela; sozinha, do lado de fora da dela
@@ -51,7 +37,7 @@ nonisolated enum EloPhotoSlots {
             let order = shared.sorted { simd_length(wanted[$0]) < simd_length(wanted[$1]) }
             for (rank, i) in order.enumerated() {
                 let f = (Float(rank) + 0.5) / Float(order.count)
-                let r = (treeClear * treeClear + f * (inner * inner - treeClear * treeClear)).squareRoot()
+                let r = (f * inner * inner).squareRoot()
                 let base = simd_length(wanted[i]) > 1 ? wanted[i] : people[photos[i][0]]
                 let angle = atan2(base.y, base.x)
                 wanted[i] = SIMD2(cos(angle), sin(angle)) * r
@@ -63,7 +49,8 @@ nonisolated enum EloPhotoSlots {
         var slots: [SIMD2<Float>] = []
         while true {
             slots = honeycomb(radius: reach, spacing: spacing).filter { slot in
-                simd_length(slot) >= treeClear && people.allSatisfy { simd_distance($0, slot) >= personClear }
+                // o centro exato não é vaga: nenhuma foto fica cravada no meio da rede
+                simd_length(slot) >= 1 && people.allSatisfy { simd_distance($0, slot) >= personClear }
             }
             if slots.count >= toPlace.count * 5 / 4 + 2 { break }
             if spacing > gap { spacing = max(gap, spacing * 0.92) } else { reach += gap }
@@ -103,7 +90,7 @@ nonisolated enum EloPhotoSlots {
             }
             if !improved { break }
         }
-        return photos.indices.map { $0 == centerPhoto ? .zero : slots[chosen[$0]] }
+        return photos.indices.map { slots[chosen[$0]] }
     }
 
     private static func honeycomb(radius: Float, spacing: Float) -> [SIMD2<Float>] {

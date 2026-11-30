@@ -249,6 +249,7 @@ final class ForestCoordinator: NSObject {
         let stage = EloNetworkStage(scene: scene, view: view, pivot: pivot, cameraNode: cameraNode)
         view.delegate = stage.drawer
         self.stage = stage
+        stage.companions = critters.root
         view.pointOfView = cameraNode
         applyRig(animated: false)
 
@@ -412,6 +413,7 @@ final class ForestCoordinator: NSObject {
             changed = true
         }
         initialized = true
+        if changed, networkLit { hideOtherTrees() }     // árvore nova ou refeita com a rede aberta
         if changed {
             seeThroughFocus = nil       // árvore nova ou refeita: a janela é reaplicada a todas
             updateOcclusion()
@@ -544,6 +546,7 @@ final class ForestCoordinator: NSObject {
                 entry.node.childNode(withName: "label", recursively: false)?.isHidden = true
                 setLighting(around: entry, network: true)
             }
+            hideOtherTrees()
             // vistos de cima, pousam por fora da copa e um pouco maiores, para não sumirem
             critters.calm = reduceMotion
             critters.gather(at: .init(center: SIMD3(entry.info.x, 0, entry.info.z), radius: entry.radius * 1.8),
@@ -609,6 +612,15 @@ final class ForestCoordinator: NSObject {
         pivot.simdOrientation = orientation
         cameraNode.position = SCNVector3(0, 0, sight)
         SCNTransaction.commit()
+    }
+
+    /// Com uma rede aberta, só a árvore dela aparece. Garante isso a cada atualização: uma árvore
+    /// refeita, ou uma animação de luz interrompida, não pode deixar outra à vista.
+    private func hideOtherTrees() {
+        guard networkLit, let nightID else { return }
+        for (id, entry) in trees where id != nightID && entry.node.opacity != 0 {
+            entry.node.opacity = 0
+        }
     }
 
     private func setLighting(around entry: Entry?, network: Bool = false) {

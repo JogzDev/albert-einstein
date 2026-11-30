@@ -4,6 +4,8 @@ import SwiftUI
 struct Polaroid<Photo: View, Strip: View>: View {
     let width: CGFloat
     var glossy = false
+    /// O reflexo do plástico (verniz e brilho no alto da foto). Fica de fora na polaroid exportada.
+    var reflects = true
     /// Desloca o reflexo, em larguras do cartão (inclinar a foto faz a luz correr).
     var shine: CGFloat = 0
     @ViewBuilder var photo: Photo
@@ -19,10 +21,7 @@ struct Polaroid<Photo: View, Strip: View>: View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack(alignment: .topLeading) {
             shape.fill(BotanicalStyle.polaroidPaper)
-            if glossy {
-                paperShade
-                glare
-            }
+            if glossy { paperShade }
             window.offset(x: bezel, y: bezel)
             strip
                 .foregroundStyle(BotanicalStyle.polaroidCaption)
@@ -30,6 +29,8 @@ struct Polaroid<Photo: View, Strip: View>: View {
                 .offset(x: bezel, y: bezel + photoSide + stripHeight * 0.06)
         }
         .frame(width: width, height: height)
+        // o verniz passa por cima da foto também, como numa polaroid de verdade
+        .overlay { if glossy && reflects { glare } }
         .clipShape(shape)
         .overlay(shape.strokeBorder(edgeLight, lineWidth: max(width * (glossy ? 0.007 : 0.004), 0.5)))
     }
@@ -72,8 +73,26 @@ struct Polaroid<Photo: View, Strip: View>: View {
     private var window: some View {
         let edge = RoundedRectangle(cornerRadius: corner * 0.35, style: .continuous)
         return photo
+            // sem a cópia filtrada, um retoque leve ao vivo
+            .saturation(glossy ? 1 : 0.9)
+            .contrast(glossy ? 1 : 0.95)
             .frame(width: photoSide, height: photoSide)
             .clipShape(edge)
+            .overlay {
+                if glossy {
+                    // a foto fica um pouco funda no papel, com o reflexo do plástico no alto
+                    ZStack {
+                        LinearGradient(colors: [.black.opacity(0.28), .clear], startPoint: .top,
+                                       endPoint: UnitPoint(x: 0.5, y: 0.05))
+                        if reflects {
+                            RadialGradient(colors: [.white.opacity(0.2), .clear], center: UnitPoint(x: 0.18, y: 0.1),
+                                           startRadius: 0, endRadius: photoSide * 0.75)
+                        }
+                    }
+                    .clipShape(edge)
+                    .allowsHitTesting(false)
+                }
+            }
             .overlay(edge.strokeBorder(.black.opacity(0.18), lineWidth: max(width * 0.004, 0.5)))
     }
 }
@@ -85,52 +104,46 @@ extension Polaroid where Strip == EmptyView {
 }
 
 extension Polaroid where Strip == PolaroidFooter {
-    init(width: CGFloat, glossy: Bool = false, date: Date?, text: String = "", @ViewBuilder photo: () -> Photo) {
-        self.init(width: width, glossy: glossy, photo: photo) {
+    init(width: CGFloat, glossy: Bool = false, reflects: Bool = true, date: Date?, text: String = "",
+         @ViewBuilder photo: () -> Photo) {
+        self.init(width: width, glossy: glossy, reflects: reflects, photo: photo) {
             PolaroidFooter(width: width, date: date, text: text)
         }
     }
 }
 
+/// A tarja de baixo: a data no meio dela (e o texto escrito, se houver).
 struct PolaroidFooter: View {
     let width: CGFloat
     let date: Date?
     var text = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: width >= 180 ? 2 : 0) {
+        let large = width >= 180
+        VStack(spacing: large ? 2 : 0) {
             if !text.isEmpty {
                 Text(verbatim: text)
-                    .lineLimit(width >= 180 ? 2 : 1)
+                    .lineLimit(large ? 2 : 1)
                     .accessibilityIdentifier("polaroidSavedText")
             }
-            Text(verbatim: caption)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .layoutPriority(1)
-                .accessibilityHidden(true)
+            if let caption {
+                Text(verbatim: caption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .layoutPriority(1)
+                    .accessibilityHidden(true)
+            }
         }
-        .font(.system(size: min(16, max(5, width * 0.083)), weight: .medium))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .font(.system(size: large ? max(11, width * 0.052) : min(16, max(5, width * 0.083)),
+                      weight: .medium, design: .rounded))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .padding(.horizontal, min(5, width * 0.025))
-        .padding(.bottom, min(5, width * 0.018))
     }
 
-    private var caption: String {
-        guard let date else { return String(localized: "Sem data") }
-        if width >= 180 { return PhotoCaption.day(date) }
+    private var caption: String? {
+        guard let date else { return nil }
+        if width >= 180 { return PhotoCaption.short(date) }
         return date.formatted(.dateTime.day(.twoDigits).month(.twoDigits).locale(Locale(identifier: "pt_BR")))
     }
-}
-
-#Preview {
-    Polaroid(width: 180) {
-        LinearGradient(colors: [.orange, .purple], startPoint: .top, endPoint: .bottom)
-    } strip: {
-        Text("13 de nov.").font(.system(.caption, design: .rounded).weight(.medium))
-    }
-    .rotationEffect(.degrees(-4))
-    .shadow(color: BotanicalStyle.glow.opacity(0.85), radius: 15)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(.black)
 }

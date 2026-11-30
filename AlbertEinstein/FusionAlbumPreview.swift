@@ -23,6 +23,10 @@ struct FusionAlbumPreview: View {
     @State private var selected: [String] = []
     @State private var showingConnections = false
     @State private var showingLibrary = false
+    /// Em "Todas as fotos": escolhendo várias para tirar da rede.
+    @State private var choosingPhotos = false
+    @State private var chosenPhotos: Set<String> = []
+    @State private var confirmingRemoval = false
     @State private var locatedPerson: String?
     @State private var incompatibleTap: UUID?
     @State private var openedPhoto: PhotoFocus?
@@ -153,7 +157,7 @@ struct FusionAlbumPreview: View {
         .fullScreenCover(item: $openedPhoto) { photo in
             PhotoPresentation(sourceID: photo.id, namespace: photoTransition) { close in
                 PhotoViewer(ids: photo.ids, dates: photo.dates, initialID: photo.id, thumbnails: [:],
-                            polaroid: true, select: { _ in }, close: close)
+                            polaroid: true, editing: photoEditing, select: { _ in }, close: close)
             }
         }
         .onChange(of: graph?.photoIDsByPerson) {
@@ -290,17 +294,7 @@ struct FusionAlbumPreview: View {
                 .allowsHitTesting(false)
             CoachTipView(tips: tips)
                 .allowsHitTesting(false)
-            if focus.people.isEmpty {
-                Text(album.photos.isEmpty ? "Junte as primeiras fotos" : "Ninguém nomeado ainda")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Elo.cream)
-                if unnamedCount > 0 {
-                    Button(reviewFacesTitle, systemImage: "person.crop.rectangle.stack") { panel = .faces }
-                        .buttonStyle(GlassButtonStyle())
-                        .accessibilityIdentifier("albumReviewFaces")
-                }
-            }
-            analysisStatus
+            eloStatus(focus)
             FocusSearchBar(focus: focus)
         }
         .padding(.horizontal, 18)
@@ -312,7 +306,50 @@ struct FusionAlbumPreview: View {
         unnamedCount > 0 ? String(localized: "Revisar rostos (\(unnamedCount))") : String(localized: "Revisar rostos")
     }
 
+    /// Aviso discreto, só enquanto há algo a dizer: a análise em andamento (ou parada por um problema),
+    /// fotos que ficaram de fora, ou ninguém nomeado ainda.
+    @ViewBuilder private func eloStatus(_ focus: FocusController) -> some View {
+        let remaining = album.photos.count { $0.analysisVersion < FaceAnalyzer.analysisVersion }
+        let message: String? = analysisRun != nil && remaining > 0 ? String(localized: "Analisando as fotos")
+            : remaining > 0 ? analysisProblem
+            : rejectedPhotos > 0 ? String(localized: "\(rejectedPhotos) fotos sem pessoas ficaram de fora")
+            : focus.people.isEmpty ? (album.photos.isEmpty ? String(localized: "Importe as primeiras fotos")
+                                                           : String(localized: "Ninguém nomeado ainda"))
+            : nil
+        if let message {
+            HStack(spacing: 8) {
+                if analysisRun != nil && remaining > 0 { ProgressView().controlSize(.small).tint(Elo.cream) }
+                Text(message).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(Elo.cream)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minHeight: 34)
+            .background {
+                Capsule().fill(.thinMaterial)
+                Capsule().fill(Elo.panel.opacity(0.62))
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// Por que a análise parou, quando há um motivo a contar (retomar fica no menu "…").
+    private var analysisProblem: String? {
+        switch analysisReport.modelError {
+        case .missing: return String(localized: "Esta build precisa do AdaFace para analisar rostos.")
+        case .invalid: return String(localized: "Falha ao carregar o modelo AdaFace.")
+        case nil:
+            if analysisReport.failed > 0 { return String(localized: "Houve uma falha ao analisar algumas fotos.") }
+            if analysisReport.waitingForImage > 0 {
+                return PhotoLibrary.canRead ? String(localized: "Abra as fotos na Galeria e tente de novo.")
+                                            : String(localized: "Permita o acesso às fotos em Ajustes.")
+            }
+            return nil
+        }
+    }
+
     private func eloMenu(_ focus: FocusController) -> some View {
+        let remaining = album.photos.count { $0.analysisVersion < FaceAnalyzer.analysisVersion }
         let chosen = focus.selected.count == 1 ? people.first { $0.id.uuidString == focus.selected[0] } : nil
         return Menu {
             Button("Renomear pessoa", systemImage: "pencil") { renameTarget = chosen }
@@ -320,6 +357,9 @@ struct FusionAlbumPreview: View {
             Button(reviewFacesTitle, systemImage: "person.crop.rectangle.stack") { panel = .faces }
                 .disabled(unnamedCount == 0)
                 .accessibilityIdentifier("albumReviewFaces")
+            if remaining > 0 && analysisRun == nil {
+                Button("Retomar análise das fotos", systemImage: "arrow.clockwise") { analysisRetry += 1 }
+            }
         } label: {
             Image(systemName: "ellipsis").frame(width: 20, height: 44).contentShape(Rectangle())
         }
@@ -393,7 +433,11 @@ struct FusionAlbumPreview: View {
     private func header(canSearch: Bool) -> some View {
         HStack(spacing: 9) {
             if showingLibrary {
-                Button("Voltar à rede", systemImage: "chevron.left") { showingLibrary = false }
+                Button("Voltar à rede", systemImage: "chevron.left") {
+                    choosingPhotos = false
+                    chosenPhotos = []
+                    showingLibrary = false
+                }
                     .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
             } else if let closeAlbum {
                 Button("Voltar à árvore", systemImage: "chevron.left", action: closeAlbum)
@@ -412,14 +456,25 @@ struct FusionAlbumPreview: View {
                 .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
                 .accessibilityIdentifier("albumSearch")
             }
+            if let elo, !showingLibrary { eloMenu(elo) }
             if !album.photos.isEmpty && !showingLibrary {
                 Button("Todas as fotos", systemImage: "photo.on.rectangle.angled") { showingLibrary = true }
                     .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
                     .accessibilityIdentifier("albumPhotoLibrary")
             }
-            if let elo, !showingLibrary { eloMenu(elo) }
-            Button("Juntar fotos", systemImage: "plus") { panel = .photos }
-                .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+            if showingLibrary && !album.photos.isEmpty {
+                Button(choosingPhotos ? "Cancelar" : "Selecionar") {
+                    withAnimation(.snappy) {
+                        choosingPhotos.toggle()
+                        chosenPhotos = []
+                    }
+                }
+                .buttonStyle(GlassButtonStyle())
+            }
+            if !choosingPhotos {
+                Button("Importar fotos", systemImage: "plus") { panel = .photos }
+                    .labelStyle(.iconOnly).buttonStyle(GlassButtonStyle())
+            }
         }
         .padding(.horizontal, 18)
         .frame(height: Self.headerHeight)
@@ -428,11 +483,60 @@ struct FusionAlbumPreview: View {
 
     private func library(_ photos: [Photo]) -> some View {
         ScrollView {
-            AlbumPolaroidGrid(photos: photos, namespace: photoTransition) { photo in open(photo, in: photos) }
+            AlbumPolaroidGrid(photos: photos, namespace: photoTransition,
+                              chosen: choosingPhotos ? chosenPhotos : nil) { photo in
+                if choosingPhotos {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    let id = photo.localIdentifier
+                    if chosenPhotos.contains(id) { chosenPhotos.remove(id) } else { chosenPhotos.insert(id) }
+                } else {
+                    open(photo, in: photos)
+                }
+            }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 20)
         }
         .accessibilityIdentifier("albumLibraryGrid")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if choosingPhotos {
+                HStack {
+                    Text(chosenPhotos.isEmpty ? "Escolha as fotos"
+                         : chosenPhotos.count == 1 ? "1 foto escolhida" : "\(chosenPhotos.count) fotos escolhidas")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Tirar da rede", systemImage: "minus.circle", role: .destructive) { confirmingRemoval = true }
+                        .buttonStyle(GlassButtonStyle())
+                        .disabled(chosenPhotos.isEmpty)
+                .confirmationDialog(chosenPhotos.count == 1 ? "Tirar esta foto da rede?" : "Tirar \(chosenPhotos.count) fotos da rede?",
+                                    isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                    Button("Tirar da rede", role: .destructive) {
+                        actions.removePhotos(chosenPhotos, from: album)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        chosenPhotos = []
+                        choosingPhotos = false
+                        undoNotice = UUID()
+                    }
+                    Button("Cancelar", role: .cancel) {}
+                } message: {
+                    Text(FusionAlbumActions.removalMessage(chosenPhotos, in: album))
+                }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    /// O que o visualizador pode fazer com as fotos desta rede.
+    private var photoEditing: PhotoEditing {
+        PhotoEditing(
+            warning: { FusionAlbumActions.removalMessage($0, in: album) },
+            remove: { actions.removePhotos($0, from: album) },
+            replace: { actions.replacePhoto($0, with: $1, in: album) },
+            date: { id in album.photos.first { $0.localIdentifier == id }?.date }
+        )
     }
 
     @ViewBuilder private var analysisStatus: some View {

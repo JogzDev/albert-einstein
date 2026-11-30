@@ -1,6 +1,7 @@
 #if DEBUG && targetEnvironment(simulator)
 import RedeKit
 import SwiftData
+import simd
 import UIKit
 
 enum FusionChecks {
@@ -113,28 +114,21 @@ enum FusionChecks {
         guard let scene = focus.scene else { preconditionFailure("Expected a scene") }
         let overviewPositions = scene.nodes.map(\.pos)
         for _ in 0..<90 { scene.update(dt: 1 / 30) }
-        let overviewZoom = scene.zoom
+        let personPositions = scene.nodes.filter { $0.person != nil }.map(\.pos)
         selectedIDs.forEach { focus.toggle($0) }
+        precondition(focus.selected == selectedIDs)        // tocar soma, mesmo sem fotos em comum
         focus.confirm()
         for _ in 0..<30 { scene.update(dt: 1 / 30); scene.updateCompact() }
         let drawn = scene.nodes.filter { !$0.isCore && $0.hide < 1 }
         precondition(photos.count == 58 && focus.resultPhotos.count == 5 && drawn.count == 9)
-        precondition(!scene.compact && scene.zoom > overviewZoom * 1.5)
-        precondition(drawn.allSatisfy { node in
-            let point = scene.screenPoint(node.pos)
-            return node.appear > 0.65 && point.x >= 22 && point.x <= CGFloat(scene.viewSize.x) - 22 &&
-                point.y >= CGFloat(scene.insetTop) && point.y <= CGFloat(scene.viewSize.y - scene.insetBottom)
-        })
-        guard let shared = drawn.first(where: { $0.photoID == "group" }) else {
-            preconditionFailure("Expected the shared photo")
-        }
-        precondition((shared.target ?? shared.pos) == .zero && abs(shared.pos.x) < 2 && abs(shared.pos.y) < 2)
-        let resultZoom = scene.zoom
+        // as pessoas ficam no lugar e nenhuma foto fica cravada no centro exato
+        precondition(scene.nodes.filter { $0.person != nil }.map(\.pos) == personPositions)
+        precondition(drawn.filter { $0.photoID != nil }.allSatisfy { simd_length($0.target ?? $0.pos) >= 1 })
         focus.backToChoosing()
         for _ in 0..<90 { scene.update(dt: 1 / 30) }
         precondition(scene.nodes.map(\.pos) == overviewPositions)
         focus.close()
-        NSLog("ELO_FOCUS_FRAMING passed library=58 people=4 displayed=5 overview_zoom=%.2f result_zoom=%.2f", overviewZoom, resultZoom)
+        NSLog("ELO_FOCUS_FRAMING passed library=58 people=4 displayed=5 center=open")
     }
 
     private static func checkAlbumSize(in context: ModelContext) -> Album {

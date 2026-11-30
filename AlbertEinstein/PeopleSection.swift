@@ -225,6 +225,8 @@ struct FaceSuggestionCard: View {
     @State private var name = ""
     // A rejection lets the user name this group themselves. It lasts for this card's lifetime.
     @State private var rejectedMatch = false
+    /// Nome já mapeado tocado nas sugestões, esperando a confirmação.
+    @State private var knownMatch: Person?
     @FocusState private var nameFocused: Bool
 
     private var includedFaces: [Face] { faces.filter { !excludedIDs.contains($0.id) } }
@@ -287,6 +289,13 @@ struct FaceSuggestionCard: View {
                         Rectangle().fill(BotanicalStyle.graphite.opacity(0.5)).frame(height: 0.5)
                     }
                     .accessibilityLabel("Nome da pessoa")
+                if !choosingOwner {
+                    KnownNameSuggestions(query: name, people: existingPeople) { known in
+                        nameFocused = false
+                        knownMatch = known
+                    }
+                    .disabled(includedFaces.isEmpty)
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { namingActions }
                     VStack(alignment: .leading, spacing: 8) { namingActions }
@@ -311,6 +320,10 @@ struct FaceSuggestionCard: View {
         .glassPanel()
         .foregroundStyle(.white)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .knownPersonConfirmation($knownMatch, faceCount: includedFaces.count) { known in
+            confirm(includedFaces, known)
+            name = ""
+        }
     }
 
     private var thumbnails: some View {
@@ -580,3 +593,58 @@ struct FaceThumbnail: View {
     return PeopleSection(tree: tree).modelContainer(container)
 }
 #endif
+
+/// Ao digitar um nome: as pessoas já nomeadas que combinam com o que foi escrito.
+struct KnownNameSuggestions: View {
+    let query: String
+    let people: [Person]
+    let pick: (Person) -> Void
+
+    static func matches(_ query: String, in people: [Person]) -> [Person] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        return Array(people.filter { !$0.isDeleted && $0.name.localizedStandardContains(term) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .prefix(5))
+    }
+
+    var body: some View {
+        let matches = Self.matches(query, in: people)
+        if !matches.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(matches) { person in
+                        Button { pick(person) } label: {
+                            Label(person.name, systemImage: "person.crop.circle.badge.checkmark")
+                                .lineLimit(1)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(GlassButtonStyle())
+                        .accessibilityHint("Já tem rostos mapeados. Pede confirmação.")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+extension View {
+    /// Confirma que o rosto é de alguém já mapeado antes de juntá-lo aos rostos dessa pessoa.
+    func knownPersonConfirmation(_ person: Binding<Person?>, faceCount: Int = 1,
+                                 confirm: @escaping (Person) -> Void) -> some View {
+        alert(person.wrappedValue.map { $0.isOwner ? String(localized: "É você?") : String(localized: "É \($0.name)?") } ?? "",
+              isPresented: Binding(get: { person.wrappedValue != nil }, set: { if !$0 { person.wrappedValue = nil } }),
+              presenting: person.wrappedValue) { known in
+            Button(known.isOwner ? String(localized: "Sim, sou eu") : String(localized: "Sim, é \(known.name)")) {
+                confirm(known)
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: { known in
+            Text(faceCount == 1
+                 ? String(localized: "Este rosto vai ficar junto com os outros rostos de \(known.name).")
+                 : String(localized: "Estes rostos vão ficar junto com os outros rostos de \(known.name)."))
+        }
+    }
+}

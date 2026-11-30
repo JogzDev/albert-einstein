@@ -1,6 +1,6 @@
 import UIKit
 
-/// Square crops for display and sharing. The original colors are kept.
+/// Recortes quadrados das polaroids, já com o filtro (`PolaroidFilter`), para mostrar e compartilhar.
 nonisolated enum PolaroidImages {
     private final class Crop {
         weak var source: UIImage?
@@ -39,7 +39,7 @@ nonisolated enum PolaroidImages {
 
     /// Crop around faces outside the main actor.
     @concurrent static func prepare(_ image: UIImage, id: String, faces: [CGRect]) async -> UIImage {
-        await queue.prepare(image, faces: faces, key: key(image, id, faces))
+        await queue.prepare(image, id: id, faces: faces, key: key(image, id, faces))
     }
 
     private actor RenderQueue {
@@ -50,14 +50,15 @@ nonisolated enum PolaroidImages {
 
         private var inFlight: [Request: Task<UIImage, Never>] = [:]
 
-        func prepare(_ image: UIImage, faces: [CGRect], key: String) async -> UIImage {
+        func prepare(_ image: UIImage, id: String, faces: [CGRect], key: String) async -> UIImage {
             // PhotoKit may replace a preview with a sharper image of the same dimensions.
             if let done = PolaroidImages.cached(image, key: key) { return done }
             let request = Request(key: key, source: ObjectIdentifier(image))
             if let task = inFlight[request] { return await task.value }
 
             let task = Task.detached(priority: .userInitiated) {
-                FaceFraming.cropped(image, faces: faces)
+                let square = FaceFraming.cropped(image, faces: faces)
+                return PolaroidFilter.apply(to: square, seed: id) ?? square
             }
             inFlight[request] = task
             let result = await task.value

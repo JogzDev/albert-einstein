@@ -47,7 +47,8 @@ private struct SageGlassLabel: View {
     var body: some View {
         configuration.label
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(BotanicalStyle.sage)
+            // ações destrutivas ficam vermelhas, como pede o HIG
+            .foregroundStyle(configuration.role == .destructive ? Color.red : BotanicalStyle.sage)
             .padding(.horizontal, 14)
             .frame(minWidth: 44, minHeight: 44)
             .glassEffect(.regular.interactive(), in: Capsule())
