@@ -274,25 +274,31 @@ struct FusionAlbumPreview: View {
         let tips = focus.people.isEmpty ? []
             : focus.phase == .results ? [CoachTip.highlightPerson, .openPhoto, .zoomNetwork] : [.chooseAll]
         if landscape {
+            // deitado: a alça mora no canto inferior direito e o painel sobe dali, numa coluna;
+            // o botão de ver as fotos sobe junto, sempre logo acima
             HStack(alignment: .bottom, spacing: 0) {
-                VStack(alignment: .trailing, spacing: 10) {
+                VStack(spacing: 0) {
                     Spacer(minLength: 0)
                         .allowsHitTesting(false)
                     CoachTipView(tips: tips)
                         .allowsHitTesting(false)
-                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 12)
+                }
+                .frame(maxWidth: .infinity)
+                VStack(alignment: .trailing, spacing: 10) {
+                    Spacer(minLength: 0)
+                        .allowsHitTesting(false)
                     showPhotosButton(focus)
+                        .padding(.trailing, 6)
+                    if focus.panelOpen {
+                        eloPanel(focus, side: false)
+                            .transition(.move(edge: .bottom))
+                    } else {
+                        panelHandle(focus, side: false)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
-                .padding(.trailing, 12)
-                .padding(.bottom, 12)
-                if focus.panelOpen {
-                    eloPanel(focus, side: true)
-                        .frame(width: FusionPreview.sideWidth)
-                        .transition(.move(edge: .trailing))
-                } else {
-                    panelHandle(focus, side: true)
-                        .frame(maxHeight: .infinity)
-                }
+                .frame(width: FusionPreview.sideWidth)
             }
             .onAppear {
                 focus.sidePanel = focus.panelOpen ? Float(FusionPreview.sideWidth) : 0

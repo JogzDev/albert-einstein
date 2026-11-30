@@ -24,6 +24,11 @@ struct PhotoViewer: View {
     @State private var showingFaces = false
     @State private var images = PhotoViewerImages()
     @State private var renameNotice: UUID?
+    @State private var showingCounter = true
+    @Namespace private var originalZoom
+    @Environment(\.verticalSizeClass) private var verticalSize
+    /// Celular deitado: controles flutuando, a foto com a altura toda.
+    private var landscape: Bool { verticalSize == .compact }
 
     init(
         ids: [String], dates: [String: Date], initialID: String,
@@ -62,62 +67,17 @@ struct PhotoViewer: View {
                 images.load(ids: ids, currentID: currentID, size: size)
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                Button {
-                    showingFaces.toggle()
-                } label: {
-                    Image(systemName: showingFaces ? "person.crop.rectangle.fill" : "person.crop.rectangle")
-                        .frame(width: 20, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(GlassButtonStyle())
-                .accessibilityLabel(showingFaces ? Text("Esconder rostos") : Text("Mostrar rostos"))
-                .accessibilityAddTraits(showingFaces ? .isSelected : [])
-                Spacer()
-                if polaroid || original,
-                   let image = polaroid ? printed : (images.photos[currentID] ?? thumbnails[currentID]) {
-                    ShareLink(item: Image(uiImage: image), preview: SharePreview("Foto", image: Image(uiImage: image))) {
-                        Image(systemName: "square.and.arrow.up").frame(width: 20, height: 44)
-                    }
-                    .buttonStyle(GlassButtonStyle())
-                    .accessibilityLabel("Compartilhar foto")
-                }
-                PhotoCloseButton(action: close)
-            }
-            .padding(.horizontal, 16)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if polaroid {
-                    CoachTipView(tips: ids.count > 1 ? [.openOriginal, .swipePhotos] : [.openOriginal])
-                        .allowsHitTesting(false)
-                }
-                HStack(spacing: 8) {
-                    pageButton("Foto anterior", symbol: "chevron.left", offset: -1)
-                    Text(polaroid || original
-                         ? [String(localized: "\((ids.firstIndex(of: currentID) ?? 0) + 1) de \(ids.count)"),
-                            dates[currentID].map(PhotoCaption.day)].compactMap { $0 }.joined(separator: " · ")
-                         : PhotoCaption.label(dates[currentID]))
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityHidden(true)
-                    pageButton("Próxima foto", symbol: "chevron.right", offset: 1)
-                }
-                if renameNotice != nil, Undo.manager.canUndo,
-                   Undo.manager.undoActionName == String(localized: "Renomear") {
-                    Button("Desfazer", systemImage: "arrow.uturn.backward") {
-                        Undo.manager.undo()
-                        context.processPendingChanges()
-                        renameNotice = nil
-                    }
-                    .buttonStyle(GlassButtonStyle())
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+        // em pé, barras em cima e embaixo; deitado, os controles flutuam e a foto usa a altura toda
+        .safeAreaInset(edge: .top, spacing: 0) { if !landscape { topBar } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !landscape { bottomBar } }
+        .overlay { if landscape { landscapeControls } }
+        .task(id: currentID) {
+            // o contador aparece ao abrir e a cada troca de foto, e some sozinho
+            guard transientCaption else { return }
+            withAnimation(.easeOut(duration: 0.2)) { showingCounter = true }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.5)) { showingCounter = false }
         }
         .background {
             #if DEBUG
@@ -138,9 +98,12 @@ struct PhotoViewer: View {
             printed = await PolaroidFilter.print(full, id: currentID, faces: faces)
         }
         .fullScreenCover(isPresented: $showingOriginal) {
-            PhotoViewer(ids: ids, dates: dates, initialID: currentID, thumbnails: thumbnails, original: true,
-                        // ao fechar, a polaroid está na foto em que se parou
-                        select: { currentID = $0 }, close: { showingOriginal = false })
+            // a foto original cresce a partir da janela da polaroid (o filtro e o reflexo ficam para
+            // trás) e, ao fechar, encolhe de volta para a polaroid da foto em que se parou
+            PhotoPresentation(sourceID: currentID, namespace: originalZoom) { dismiss in
+                PhotoViewer(ids: ids, dates: dates, initialID: currentID, thumbnails: thumbnails, original: true,
+                            select: { currentID = $0 }, close: dismiss)
+            }
         }
         .onChange(of: currentID) { _, id in
             CoachTips.shared.complete(.swipePhotos)
@@ -155,6 +118,124 @@ struct PhotoViewer: View {
         .onDisappear { images.cancel() }
     }
 
+    /// Polaroid e tela cheia: o contador só aparece de passagem (a data fica na tarja da polaroid).
+    private var transientCaption: Bool { polaroid || original }
+
+    private var caption: String {
+        guard transientCaption else { return PhotoCaption.label(dates[currentID]) }
+        let count = String(localized: "\((ids.firstIndex(of: currentID) ?? 0) + 1) de \(ids.count)")
+        // na polaroid a data já está na tarja; na tela cheia ela vem junto do contador
+        guard original, let date = dates[currentID] else { return count }
+        return count + " · " + PhotoCaption.short(date)
+    }
+
+    private var captionText: some View {
+        Text(caption)
+            .font(.footnote)
+            .foregroundStyle(.white.opacity(0.85))
+            .multilineTextAlignment(.center)
+            .opacity(!transientCaption || showingCounter ? 1 : 0)
+            .accessibilityHidden(true)
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button {
+                showingFaces.toggle()
+            } label: {
+                Image(systemName: showingFaces ? "person.crop.rectangle.fill" : "person.crop.rectangle")
+                    .frame(width: 20, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(GlassButtonStyle())
+            .accessibilityLabel(showingFaces ? Text("Esconder rostos") : Text("Mostrar rostos"))
+            .accessibilityAddTraits(showingFaces ? .isSelected : [])
+            Spacer()
+            if polaroid || original {
+                // sempre no lugar: ao passar de foto a cópia nova leva um instante para ficar pronta,
+                // e o botão sumir e voltar nesse intervalo fazia ele piscar
+                if let image = polaroid ? printed : (images.photos[currentID] ?? thumbnails[currentID]) {
+                    ShareLink(item: Image(uiImage: image), preview: SharePreview("Foto", image: Image(uiImage: image))) {
+                        Image(systemName: "square.and.arrow.up").frame(width: 20, height: 44)
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                    .accessibilityLabel("Compartilhar foto")
+                } else {
+                    Button {} label: {
+                        Image(systemName: "square.and.arrow.up").frame(width: 20, height: 44)
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                    .accessibilityLabel("Compartilhar foto")
+                    .accessibilityHint("Preparando a foto")
+                }
+            }
+            PhotoCloseButton(action: close)
+        }
+        // margens do HIG: 16 pt das laterais e do topo
+        .padding(.horizontal, 16)
+        .padding(.top, landscape ? 16 : 8)
+    }
+
+    @ViewBuilder private var undoButton: some View {
+        if renameNotice != nil, Undo.manager.canUndo,
+           Undo.manager.undoActionName == String(localized: "Renomear") {
+            Button("Desfazer", systemImage: "arrow.uturn.backward") {
+                Undo.manager.undo()
+                context.processPendingChanges()
+                renameNotice = nil
+            }
+            .buttonStyle(GlassButtonStyle())
+        }
+    }
+
+    @ViewBuilder private var tips: some View {
+        if polaroid {
+            CoachTipView(tips: ids.count > 1 ? [.openOriginal, .swipePhotos] : [.openOriginal])
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            tips
+            HStack(spacing: 8) {
+                pageButton("Foto anterior", symbol: "chevron.left", offset: -1)
+                captionText.frame(maxWidth: .infinity)
+                pageButton("Próxima foto", symbol: "chevron.right", offset: 1)
+            }
+            undoButton
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+    }
+
+    /// Deitado: botões no topo, setas no meio da altura e o contador de passagem embaixo.
+    private var landscapeControls: some View {
+        ZStack {
+            VStack(spacing: 8) {
+                topBar
+                Spacer(minLength: 0)
+                // no canto de baixo, ao lado da polaroid: não cobre a data da tarja
+                VStack(alignment: .leading, spacing: 8) {
+                    tips
+                    captionText
+                    undoButton
+                }
+                .frame(maxWidth: 240, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+            }
+            .padding(.bottom, 16)
+            HStack {
+                pageButton("Foto anterior", symbol: "chevron.left", offset: -1)
+                Spacer(minLength: 0)
+                pageButton("Próxima foto", symbol: "chevron.right", offset: 1)
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
     private func faceBoxes(_ id: String) -> [CGRect] {
         (notePhotos.first { $0.localIdentifier == id }?.faces ?? []).filter { !$0.isDeleted }.map(\.box)
     }
@@ -164,9 +245,11 @@ struct PhotoViewer: View {
         return Group {
             if polaroid {
                 GeometryReader { geometry in
-                    ViewerPolaroid(width: max(44, min(geometry.size.width - 40, (geometry.size.height - 32) / 1.215))) {
+                    ViewerPolaroid(width: max(44, min(geometry.size.width - 40, (geometry.size.height - 32) / 1.215)),
+                                   caption: dates[id].map(PhotoCaption.short)) {
                         ZStack {
                             PolaroidPrint(id: id, image: full, faces: faceBoxes(id))
+                                .matchedTransitionSource(id: id, in: originalZoom)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     CoachTips.shared.complete(.openOriginal)
@@ -405,6 +488,8 @@ private struct PolaroidPrint: View {
 /// A polaroid da tela cheia: moldura padrão, sem nada escrito. Arrastar a faixa de baixo a inclina.
 private struct ViewerPolaroid<Content: View>: View {
     let width: CGFloat
+    /// A data, escrita no meio da tarja branca.
+    var caption: String? = nil
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tilt: CGSize = .zero
@@ -416,7 +501,16 @@ private struct ViewerPolaroid<Content: View>: View {
                  shine: (reduceMotion ? 0 : sweep) + tilt.width * 0.45 - tilt.height * 0.25) {
             content()
         } strip: {
-            Color.clear
+            ZStack {
+                if let caption {
+                    Text(caption)
+                        .font(.system(size: max(11, width * 0.052), weight: .medium, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityLabel(Text(caption))
+                }
+                Color.clear
+            }
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 2)
                     .onChanged { value in

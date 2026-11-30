@@ -190,6 +190,14 @@ nonisolated enum PhotoCaption {
         date.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "pt_BR")))
     }
 
+    /// Curta, para a tarja da polaroid: "27 nov. 2026".
+    static func short(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.dateFormat = "d MMM yyyy"
+        return formatter.string(from: date)
+    }
+
     static func label(_ date: Date?) -> String {
         guard let date else { return String(localized: "Foto sem data") }
         let time = date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "pt_BR")))
