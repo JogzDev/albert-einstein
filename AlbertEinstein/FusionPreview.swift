@@ -26,6 +26,22 @@ struct FusionPreview: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSize
+    /// Celular deitado: os painéis de baixo viram uma coluna à direita.
+    private var landscape: Bool { verticalSize == .compact }
+    static let sideWidth: CGFloat = 340
+    @State private var safeInsets = EdgeInsets()
+    @State private var treePanelHeight: CGFloat = 0
+    /// O que cobre a floresta com uma árvore em foco: a barra de cima e o painel (embaixo em pé,
+    /// à direita deitado). A câmera enquadra a árvore no espaço que sobra.
+    private var forestInsets: EdgeInsets {
+        guard selectedTree != nil, openedAlbum == nil else { return EdgeInsets() }
+        let top = safeInsets.top + 64
+        return landscape
+            ? EdgeInsets(top: top, leading: safeInsets.leading, bottom: safeInsets.bottom,
+                         trailing: Self.sideWidth + safeInsets.trailing)
+            : EdgeInsets(top: top, leading: 0, bottom: treePanelHeight + safeInsets.bottom, trailing: 0)
+    }
     @Query(sort: \Tree.createdAt) private var trees: [Tree]
     @State private var archive = BotanicalTreeArchive()
     @State private var planting = false
@@ -46,6 +62,8 @@ struct FusionPreview: View {
     @State private var warming = true
     @State private var rehearsalTree: Tree?
     @State private var frameRequest: ForestFrameRequest? = ForestFrameRequest()
+    @AppStorage(WelcomeSheet.seenKey) private var welcomeSeen = false
+    @State private var welcoming = false
     // floresta: hora, tempo e som
     @AppStorage(AppSettings.appearanceKey) private var appearance = "clock"
     @AppStorage(AppSettings.useLocalWeatherKey) private var useLocalWeather = false
@@ -118,7 +136,7 @@ struct FusionPreview: View {
             }
         }
         .preferredColorScheme(.dark)
-        .tint(BotanicalStyle.ink)
+        .tint(BotanicalStyle.sage)      // botões de barra iguais ao OK dos Ajustes
         .task {
             do {
                 try Album.prepareLegacyTrees(in: context)
@@ -180,11 +198,24 @@ struct FusionPreview: View {
         forest
             // no ensaio escondido a câmera pula direto, sem animação: nada se move quando a tela de abertura sai
             .environment(\.forestInstant, warming || frameRequest?.waitsForSelectedTree == false)
+            .environment(\.forestInsets, forestInsets)
+            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
             .overlay { launchCover }
+            // boas-vindas só na primeira abertura, depois da tela de carregamento
+            .onChange(of: isPreparingForest, initial: true) { _, loading in
+                guard !loading, !welcomeSeen else { return }
+                if trees.isEmpty { welcoming = true }
+                else { welcomeSeen = true }
+            }
+            .sheet(isPresented: $welcoming, onDismiss: { welcomeSeen = true }) {
+                WelcomeSheet { welcomeSeen = true; welcoming = false }
+            }
     }
 
+    private var isPreparingForest: Bool { warming || frameRequest != nil }
+
     @ViewBuilder private var launchCover: some View {
-        if warming || frameRequest != nil {
+        if isPreparingForest {
             ZStack {
                 Color.black
                 ProgressView().tint(.white)
@@ -210,7 +241,7 @@ struct FusionPreview: View {
                     hubDiameter: hub.diameter, isInFocus: forestInFocus,
                     network: nightTree == nil ? nil : focus.scene,
                     light: light, weather: weather,
-                    animates: phase == .active && !planting && !creating && panel == nil && !albumObscured && fallenPhoto == nil,
+                    animates: phase == .active && !welcoming && !planting && !creating && panel == nil && !albumObscured && fallenPhoto == nil,
                     onSelect: { id in select(trees.first { $0.persistentModelID == id }) },
                     onOpenPhoto: { fallenPhoto = $0 },
                     frameRequest: frameRequest,
@@ -303,8 +334,23 @@ struct FusionPreview: View {
     }
 
     /// Como no Elo: na floresta, Pessoas à esquerda e Ajustes à direita; na árvore, voltar, nome e editar.
-    private var forestControls: some View {
-        VStack(spacing: 0) {
+    /// Deitado, o painel da árvore vira uma coluna à direita.
+    @ViewBuilder private var forestControls: some View {
+        if landscape, let selectedTree {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    forestTopBar
+                    Spacer(minLength: 0)
+                }
+                treePanel(selectedTree, side: true)
+                    .frame(width: Self.sideWidth)
+            }
+        } else {
+            portraitControls
+        }
+    }
+
+    private var forestTopBar: some View {
             Group {
                 if let selectedTree {
                     HStack(spacing: 12) {
@@ -334,19 +380,26 @@ struct FusionPreview: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.top, 6)
+            // deitado a barra de status some: a margem de cima vira a do HIG
+            .padding(.top, landscape ? 16 : 6)
+    }
+
+    private var portraitControls: some View {
+        VStack(spacing: 0) {
+            forestTopBar
             Spacer(minLength: 0)
             if let selectedTree {
-                treePanel(selectedTree)
+                treePanel(selectedTree, side: false)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { treePanelHeight = $0 }
             } else {
                 VStack(spacing: 12) {
                     if !trees.isEmpty {
-                        Text("Toque numa árvore para abrir")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .background(.regularMaterial, in: Capsule())
-                            // a cena 3D não é lida pelo VoiceOver: as árvores entram por aqui
+                        CoachTipView(tips: [.openTree, .rotateForest, .zoomForest])
+                        // a cena 3D não é lida pelo VoiceOver: as árvores entram por aqui
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                            .accessibilityElement()
+                            .accessibilityLabel("Floresta")
                             .accessibilityActions {
                                 ForEach(trees) { tree in Button("Abrir \(tree.name)") { select(tree) } }
                             }
@@ -381,7 +434,7 @@ struct FusionPreview: View {
         .accessibilityLabel(label)
     }
 
-    private func treePanel(_ tree: Tree) -> some View {
+    private func treePanel(_ tree: Tree, side: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Button { creating = true } label: {
@@ -394,42 +447,91 @@ struct FusionPreview: View {
                 }
                 .buttonStyle(EloRaisedPressStyle())
                 Spacer(minLength: 0)
-                if tree.albums.contains(where: { !$0.photos.isEmpty }) {
-                    topBarButton("waveform", label: "Sacudir") { shake() }
-                }
                 topBarButton("person.2", label: "Pessoas desta árvore") { panel = .treePeople(tree) }
             }
-            if !tree.albums.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
-                        ForEach(tree.albums.sorted { $0.createdAt > $1.createdAt }) { album in
-                            Button { open(album) } label: {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                                        .foregroundStyle(Elo.leaf)
-                                        .accessibilityHidden(true)
-                                    Text(album.name).font(.headline).lineLimit(1)
-                                    Text(album.photos.count == 1 ? "1 foto" : "\(album.photos.count) fotos")
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                }
-                                .frame(width: 120, alignment: .leading)
-                                .glassPanel(cornerRadius: 16)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Renomear", systemImage: "pencil") { renameText = album.name; renaming = album }
-                                Button("Excluir", systemImage: "trash", role: .destructive) { deletingAlbum = album }
-                            }
-                        }
-                    }
+            if tree.albums.contains(where: { !$0.photos.isEmpty }) {
+                if CoachTips.shared.next(of: [.shakeTree]) != nil {
+                    shakeHint
+                } else {
+                    // a dica já sumiu, mas quem usa VoiceOver continua podendo sacudir
+                    Button("Sacudir a árvore") { shake() }
+                        .frame(width: 1, height: 1)
+                        .opacity(0.01)
+                        .accessibilityHint("Faz as fotos caírem na grama")
                 }
-                .scrollIndicators(.hidden)
             }
+            if !tree.albums.isEmpty {
+                if side {
+                    // na coluna os cards descem em grade, duas por linha
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10, alignment: .top)],
+                                  alignment: .leading, spacing: 10) { albumCards(tree) }
+                            .padding(.bottom, 8)
+                    }
+                    .scrollIndicators(.hidden)
+                } else {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 10) { albumCards(tree) }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+            }
+            if side { Spacer(minLength: 0) }
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 10)
-        .padding(.bottom, 16)
-        .eloFloor(from: .bottom)
+        .padding(.horizontal, side ? 18 : 22)
+        .padding(.top, side ? 16 : 10)
+        .padding(.bottom, side ? 0 : 16)
+        .eloSheetPanel(side ? .trailing : .bottom)
+    }
+
+    private func albumCards(_ tree: Tree) -> some View {
+        ForEach(tree.albums.sorted { $0.createdAt > $1.createdAt }) { album in
+            Button { open(album) } label: { albumCard(album) }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Renomear", systemImage: "pencil") { renameText = album.name; renaming = album }
+                    Button("Excluir", systemImage: "trash", role: .destructive) { deletingAlbum = album }
+                }
+        }
+    }
+
+    /// Dica de chacoalhar, dentro do painel; some depois da primeira vez que a pessoa chacoalha.
+    private var shakeHint: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "iphone.radiowaves.left.and.right")
+                .font(.title3)
+                .foregroundStyle(Elo.leaf)
+                .accessibilityHidden(true)
+            Text("Chacoalhe o celular para as fotos caírem da árvore")
+                .font(.subheadline)
+                .foregroundStyle(Elo.cream.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity)
+        // sem o botão, quem não consegue chacoalhar sacode pela ação de acessibilidade
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Sacudir a árvore") { shake() }
+    }
+
+    /// Card da rede: a miniatura com o formato dela, o nome e quantas fotos tem.
+    private func albumCard(_ album: Album) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            AlbumNetworkThumbnail(album: album)
+                .frame(width: 112, height: 112)
+                .background(.black.opacity(0.35), in: .rect(cornerRadius: 14))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.name).font(.headline).lineLimit(1)
+                Text(album.photos.count == 1 ? "1 foto" : "\(album.photos.count) fotos")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(width: 112, alignment: .leading)
+        .padding(10)
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 
     private func plant(_ name: String, hex: UInt32, shape: TreeShape, date: Date) {
@@ -492,6 +594,7 @@ struct FusionPreview: View {
     }
 
     private func select(_ tree: Tree?) {
+        if tree != nil { CoachTips.shared.complete(.openTree) }
         shaking?.cancel()
         drop = nil
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { selectedTree = tree }
@@ -537,6 +640,7 @@ struct FusionPreview: View {
     }
 
     private func shake() {
+        CoachTips.shared.complete(.shakeTree)
         guard let tree = selectedTree, openedAlbum == nil, !planting, !creating, fallenPhoto == nil else { return }
         var seen = Set<String>()
         let pool = tree.albums.flatMap { album in album.photos.map { (album, $0) } }

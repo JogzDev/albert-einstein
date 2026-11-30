@@ -53,6 +53,7 @@ private struct EloNodes: View, Equatable {
                     .contentShape(Circle())
                     .onTapGesture {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        CoachTips.shared.complete(.chooseAll)
                         withAnimation(.snappy) { focus.toggleAll() }
                     }
                     .accessibilityElement()
@@ -102,6 +103,7 @@ private struct EloNodes: View, Equatable {
                                 // foto fora do destaque conta como toque fora: só desfaz o destaque
                                 guard !dim else { return focus.clearHighlight() }
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                CoachTips.shared.complete(.openPhoto)
                                 onPhoto(id)
                             }
                             .accessibilityElement(children: .ignore)
@@ -128,6 +130,7 @@ private struct EloNodes: View, Equatable {
         if focus.phase == .choosing {
             withAnimation(.snappy) { focus.toggle(p.id) }
         } else {
+            CoachTips.shared.complete(.highlightPerson)
             focus.highlight(node: n.id)
         }
     }
@@ -168,7 +171,10 @@ private struct EloNodes: View, Equatable {
                 }
                 scene.zoom = min(max((zoomStart ?? 1) * Float(v.magnification), MemoryScene.minZoom), 3)
             }
-            .onEnded { _ in zoomStart = nil }
+            .onEnded { _ in
+                zoomStart = nil
+                CoachTips.shared.complete(.zoomNetwork)
+            }
     }
 }
 
@@ -367,29 +373,7 @@ struct FocusChoosePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.6))
-                TextField("Buscar pessoa", text: $query)
-                    .focused($searching)
-                    .submitLabel(.done)
-                    .onSubmit { searching = false }
-                    .foregroundStyle(Elo.cream)
-                    .accessibilityIdentifier("albumSearchInput")
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Elo.cream.opacity(0.65))
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Limpar busca")
-                }
-            }
-            .font(.subheadline)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .background(Capsule().fill(.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
-
+            // as pessoas ficam acima da busca: a busca filtra o carrossel (autocompletar)
             let matches = focus.people(matching: query)
             let companions = focus.availableCompanions
             let names = query.isEmpty && companions != nil
@@ -402,6 +386,7 @@ struct FocusChoosePanel: View {
             }
             if names.isEmpty {
                 Text("Nenhuma pessoa encontrada").font(.footnote).foregroundStyle(Elo.cream.opacity(0.72))
+                    .frame(minHeight: 44)
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -412,34 +397,34 @@ struct FocusChoosePanel: View {
                 .scrollIndicators(.hidden)
             }
 
-            if focus.selected.isEmpty {
-                Text("Escolha quem aparece nas fotos que você quer ver.")
-                    .font(.footnote)
-                    .foregroundStyle(Elo.cream.opacity(0.72))
-            } else {
-                HStack(spacing: 10) {
-                    if focus.selected.count == 1, let id = focus.selected.first {
-                        Button { rename(id) } label: { EloRoundIcon(symbol: "pencil") }
-                            .buttonStyle(EloRaisedPressStyle())
-                            .accessibilityLabel("Renomear pessoa")
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.6))
+                    TextField("Buscar pessoa", text: $query)
+                        .focused($searching)
+                        .submitLabel(.done)
+                        .onSubmit { searching = false }
+                        .foregroundStyle(Elo.cream)
+                        .accessibilityIdentifier("albumSearchInput")
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(Elo.cream.opacity(0.65))
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel("Limpar busca")
                     }
-                    Spacer(minLength: 0)
-                    let count = focus.resultPhotos.count
-                    Button {
-                        searching = false
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        focus.confirm()
-                    } label: {
-                        Text(count == 1 ? "Ver 1 foto" : "Ver \(count) fotos")
-                            .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                            .foregroundStyle(Elo.cream)
-                            .padding(.horizontal, 18)
-                            .frame(minHeight: 44)
-                            .eloRaisedControl(Capsule())
-                    }
-                    .buttonStyle(EloRaisedPressStyle())
-                    .disabled(count == 0 || focus.switching)
-                    .accessibilityIdentifier("albumConnections")
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(Capsule().fill(.white.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+
+                if focus.selected.count == 1, let id = focus.selected.first {
+                    Button { rename(id) } label: { EloRoundIcon(symbol: "pencil") }
+                        .buttonStyle(EloRaisedPressStyle())
+                        .accessibilityLabel("Renomear pessoa")
                 }
             }
         }

@@ -29,21 +29,15 @@ struct EloRaisedBase<S: InsettableShape>: View {
     let shape: S
 
     var body: some View {
-        shape.fill(
-            LinearGradient(colors: [Color(hex: 0xBADB97), Color(hex: 0x80AA67)],
-                           startPoint: .top, endPoint: .bottom)
-        )
-        .offset(y: 4)
-        .overlay {
-            shape.fill(LinearGradient(colors: [Color(hex: 0x191F1B), Color(hex: 0x080D0A)],
-                                     startPoint: .top, endPoint: .bottom))
-                .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0.025)],
-                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
-                }
-        }
-        .shadow(color: .black.opacity(0.32), radius: 5, y: 4)
+        // só a parte preta: sem a borda verde embaixo
+        shape.fill(LinearGradient(colors: [Color(hex: 0x191F1B), Color(hex: 0x080D0A)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0.025)],
+                                   startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.32), radius: 5, y: 4)
         .allowsHitTesting(false)
     }
 }
@@ -97,6 +91,25 @@ struct EloRoundIcon: View {
     }
 }
 
+struct EloSheetPanel: ViewModifier {
+    let edge: Edge
+
+    func body(content: Content) -> some View {
+        let side = edge == .trailing
+        let shape = side
+            ? UnevenRoundedRectangle(topLeadingRadius: 28, bottomLeadingRadius: 28, style: .continuous)
+            : UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+        return content.background {
+            ZStack {
+                shape.fill(.thinMaterial)
+                shape.fill(Elo.panel.opacity(0.62))
+            }
+            .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            .ignoresSafeArea(edges: side ? [.trailing, .vertical] : .bottom)
+        }
+    }
+}
+
 struct EloFloor: ViewModifier {
     let edge: Edge
 
@@ -138,4 +151,6 @@ extension View {
     }
     /// Desfoque sem caixa que sobe do pé da tela.
     func eloFloor(from edge: Edge = .bottom) -> some View { modifier(EloFloor(edge: edge)) }
+    /// Painel com borda definida, preso à beirada (embaixo, ou à direita com o celular deitado).
+    func eloSheetPanel(_ edge: Edge = .bottom) -> some View { modifier(EloSheetPanel(edge: edge)) }
 }

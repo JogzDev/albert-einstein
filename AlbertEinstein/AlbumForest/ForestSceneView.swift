@@ -98,6 +98,7 @@ struct ForestSceneView: UIViewRepresentable {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.forestInstant) private var instant
+    @Environment(\.forestInsets) private var insets
 
     func makeCoordinator() -> ForestCoordinator { ForestCoordinator() }
 
@@ -107,6 +108,7 @@ struct ForestSceneView: UIViewRepresentable {
         let coordinator = context.coordinator
         // instantâneo: câmera e luz pulam direto (ensaio escondido da rede na abertura do app)
         coordinator.reduceMotion = reduceMotion || instant
+        coordinator.setInsets(insets)
         coordinator.onSelect = onSelect
         coordinator.onOpenPhoto = onOpenPhoto
         // a rede é desenhada quadro a quadro: com ela aberta a cena não pode parar
@@ -140,6 +142,8 @@ final class ForestCoordinator: NSObject {
         let top: Float
         let radius: Float
         let windMaterials: [SCNMaterial]
+        /// Todos os materiais da árvore, com a janela de visão (`SeeThrough`).
+        let materials: [SCNMaterial]
     }
 
     var onSelect: (PersistentIdentifier?) -> Void = { _ in }
@@ -198,33 +202,35 @@ final class ForestCoordinator: NSObject {
         return max(12, min((cameraLimit - off) / max(cos(pitch), 0.25), 60))
     }
 
-    /// O mais perto que a câmera chega: o círculo dos bichos pousados ainda cabe inteiro, entre a barra
-    /// de cima e o painel de baixo.
+    /// O mais perto que a câmera chega: a árvore inteira (copa e topo) e o círculo dos bichos pousados
+    /// na base cabem na parte livre da tela, entre a barra de cima e o painel.
     private func closestDistance(to entry: Entry) -> Float {
-        let size = view?.bounds.size ?? .zero
-        let aspect = size.height > 0 ? Float(size.width / size.height) : 0.46
-        let tanV = tan(Float(cameraNode.camera?.fieldOfView ?? 50) * .pi / 360)
-        let tanH = tanV * aspect
-        let toCamera = (simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
-            * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))).inverse
-        let center = SIMD3<Float>(entry.info.x, -0.6, entry.info.z)
-        // o círculo dos bichos (ForestCritters) mais uma folga para as asas
-        let radius = entry.radius * 0.82 + 0.3
-        let points = (0..<32).map { i -> SIMD3<Float> in
-            let a = Float(i) / 32 * 2 * .pi
-            let p = SIMD3<Float>(entry.info.x + cos(a) * radius, 0.45, entry.info.z + sin(a) * radius)
-            return toCamera.act(p - center)
+        let (tanH, tanV) = lens
+        let toCamera = rigRotation.inverse
+        let center = SIMD3<Float>(entry.info.x, entry.top * 0.45, entry.info.z)
+        let window = freeWindow
+        let half = (window.hi - window.lo) / 2 - 0.05
+        // o círculo dos bichos (ForestCritters) mais uma folga para as asas, a copa e o topo
+        let ring = entry.radius * 0.82 + 0.3
+        var points: [SIMD3<Float>] = (0..<24).map { i in
+            let a = Float(i) / 24 * 2 * .pi
+            return SIMD3(entry.info.x + cos(a) * ring, 0.45, entry.info.z + sin(a) * ring)
         }
+        points += (0..<16).map { i in
+            let a = Float(i) / 16 * 2 * .pi
+            return SIMD3(entry.info.x + cos(a) * entry.radius * 0.9, entry.top * 0.78, entry.info.z + sin(a) * entry.radius * 0.9)
+        }
+        points.append(SIMD3(entry.info.x, entry.top + 0.3, entry.info.z))
+        let local = points.map { toCamera.act($0 - center) }
         func fits(_ distance: Float) -> Bool {
-            points.allSatisfy { q in
+            local.allSatisfy { q in
                 let depth = distance - q.z
                 guard depth > 1 else { return false }
-                let x = q.x / (depth * tanH), y = q.y / (depth * tanV)
-                return abs(x) <= 0.94 && y >= -0.46 && y <= 0.72
+                return abs(q.x / (depth * tanH)) <= half.x && abs(q.y / (depth * tanV)) <= half.y
             }
         }
-        var near: Float = 4, far: Float = 90
-        for _ in 0..<20 {
+        var near: Float = 4, far: Float = 120
+        for _ in 0..<22 {
             let middle = (near + far) / 2
             if fits(middle) { far = middle } else { near = middle }
         }
@@ -406,7 +412,11 @@ final class ForestCoordinator: NSObject {
             changed = true
         }
         initialized = true
-        if changed { gatherCritters() }      // a árvore em foco pode ter mudado de formato ou sumido
+        if changed {
+            seeThroughFocus = nil       // árvore nova ou refeita: a janela é reaplicada a todas
+            updateOcclusion()
+            gatherCritters()
+        }      // a árvore em foco pode ter mudado de formato ou sumido
         if changed, didFocus, focused == nil, nightID == nil {
             overview()
             applyRig(animated: true)
@@ -512,9 +522,10 @@ final class ForestCoordinator: NSObject {
             entry.node.childNode(withName: "label", recursively: false)?.isHidden = id == focused
         }
         if let focused, let entry = trees[focused] {
-            target = SCNVector3(entry.info.x, -0.6, entry.info.z)
-            pitch = -0.5
-            distance = max(17 + entry.radius, closestDistance(to: entry))
+            // mira no meio da altura da árvore; a distância enquadra copa, tronco e os bichos da base
+            target = SCNVector3(entry.info.x, entry.top * 0.45, entry.info.z)
+            pitch = -0.32
+            distance = max(closestDistance(to: entry), 8)
         } else {
             overview()
         }
@@ -528,6 +539,7 @@ final class ForestCoordinator: NSObject {
                 restoreTreeMaterials()
                 clearFallen()
                 nightID = id
+                updateOcclusion()
                 entry.node.childNode(withName: "ring", recursively: false)?.isHidden = true
                 entry.node.childNode(withName: "label", recursively: false)?.isHidden = true
                 setLighting(around: entry, network: true)
@@ -679,14 +691,94 @@ final class ForestCoordinator: NSObject {
         distance = min(max(24, spread * 4.2 + 20), maxDistance())
     }
 
+    /// O que cobre a cena (barra, painel, coluna): a árvore em foco é enquadrada no espaço que sobra.
+    private var insets = EdgeInsets()
+
+    private var framedSize = CGSize.zero
+
+    /// Margens ou tamanho da tela mudaram (painel, giro do celular): reenquadra a árvore em foco.
+    func setInsets(_ value: EdgeInsets) {
+        guard value != insets || (view?.bounds.size ?? .zero) != framedSize else { return }
+        insets = value
+        // no giro do celular as margens novas chegam antes de a view ter o tamanho novo:
+        // reenquadra no ciclo seguinte, já com a medida certa
+        DispatchQueue.main.async { [weak self] in self?.reframe() }
+    }
+
+    private func reframe() {
+        guard let view, !view.bounds.isEmpty else { return }
+        framedSize = view.bounds.size
+        guard nightID == nil, let focused, let entry = trees[focused] else { return }
+        let window = freeWindow
+        guard window.hi.x - window.lo.x > 0.3, window.hi.y - window.lo.y > 0.3 else { return }
+        distance = max(closestDistance(to: entry), 8)
+        applyRig(animated: true)
+    }
+
+    private var rigRotation: simd_quatf {
+        simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+    }
+
+    /// A parte livre da tela, em coordenadas de -1 a 1 (y para cima). Sem árvore em foco, a tela toda.
+    private var freeWindow: (lo: SIMD2<Float>, hi: SIMD2<Float>) {
+        guard focused != nil, nightID == nil, let view, view.bounds.width > 1, view.bounds.height > 1 else {
+            return (SIMD2(-1, -1), SIMD2(1, 1))
+        }
+        let w = Float(view.bounds.width), h = Float(view.bounds.height)
+        return (SIMD2(-1 + 2 * Float(insets.leading) / w, -1 + 2 * Float(insets.bottom) / h),
+                SIMD2(1 - 2 * Float(insets.trailing) / w, 1 - 2 * Float(insets.top) / h))
+    }
+
+    private var lens: (tanH: Float, tanV: Float) {
+        let size = view?.bounds.size ?? .zero
+        let aspect = size.height > 0 ? Float(size.width / size.height) : 0.46
+        let tanV = tan(Float(cameraNode.camera?.fieldOfView ?? 50) * .pi / 360)
+        return (tanV * aspect, tanV)
+    }
+
+    /// Desloca a câmera para o alvo cair no meio da parte livre da tela.
+    private var windowShift: SIMD3<Float> {
+        let window = freeWindow
+        let center = (window.lo + window.hi) / 2
+        guard center != .zero else { return .zero }
+        let (tanH, tanV) = lens
+        let right = rigRotation.act(SIMD3(1, 0, 0)), up = rigRotation.act(SIMD3(0, 1, 0))
+        return -(right * (center.x * distance * tanH) + up * (center.y * distance * tanV))
+    }
+
+    // MARK: Árvores na frente
+
+    /// Árvore cuja janela de visão está aberta agora (evita reescrever os materiais a cada quadro).
+    private var seeThroughFocus: PersistentIdentifier?
+
+    /// Com uma árvore em foco, as outras ganham um "túnel" entre a câmera e ela: o que cai dentro
+    /// é recortado no shader, e a árvore em foco aparece através delas. A câmera é lida no próprio
+    /// shader, então girar não exige nada daqui.
+    private func updateOcclusion() {
+        let active = nightID == nil ? focused : nil
+        guard active != seeThroughFocus else { return }
+        seeThroughFocus = active
+        let entry = active.flatMap { trees[$0] }
+        for (id, other) in trees {
+            guard let entry, id != active else {
+                SeeThrough.set(other.materials, focus: .zero, radius: 0, keep: 0)
+                continue
+            }
+            SeeThrough.set(other.materials, focus: SIMD3(entry.info.x, entry.top * 0.5, entry.info.z),
+                           radius: entry.radius * 1.15 + 0.6, keep: entry.radius * 1.1 + 0.4)
+        }
+    }
+
     private func applyRig(animated: Bool) {
         SCNTransaction.begin()
         SCNTransaction.animationDuration = animated && !reduceMotion ? 0.85 : 0
         SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        pivot.position = target
+        let shift = windowShift
+        pivot.position = SCNVector3(target.x + shift.x, target.y + shift.y, target.z + shift.z)
         pivot.eulerAngles = SCNVector3(pitch, yaw, 0)
         cameraNode.position = SCNVector3(0, 0, distance)
         SCNTransaction.commit()
+        updateOcclusion()
     }
 
     @objc private func tap(_ g: UITapGestureRecognizer) {
@@ -717,13 +809,14 @@ final class ForestCoordinator: NSObject {
 
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         guard nightID == nil else { return }
+        if g.state == .ended { CoachTips.shared.complete(.rotateForest) }
         let t = g.translation(in: g.view)
         g.setTranslation(.zero, in: g.view)
         yaw -= Float(t.x) * 0.008
         pitch = min(max(pitch - Float(t.y) * 0.005, -1.15), -0.08)
         // deitar a câmera a empurra para trás no chão: encolhe o afastamento se precisar
         if let entry = focused.flatMap({ trees[$0] }) {
-            distance = max(distance, closestDistance(to: entry))     // girar não pode cortar o círculo
+            distance = max(distance, closestDistance(to: entry) * 0.55)     // girar não pode encostar na árvore
         } else {
             distance = min(distance, maxDistance())
         }
@@ -732,10 +825,13 @@ final class ForestCoordinator: NSObject {
 
     @objc private func pinch(_ g: UIPinchGestureRecognizer) {
         guard nightID == nil else { return }
+        if g.state == .ended { CoachTips.shared.complete(.zoomForest) }
         if g.state == .began { pinchStart = distance }
         let entry = focused.flatMap { trees[$0] }
-        let lo: Float = entry.map { closestDistance(to: $0) } ?? 18
-        let hi: Float = max(lo, entry == nil ? maxDistance() : 26)
+        // em foco dá para chegar mais perto que o enquadramento inteiro, e afastar um pouco além dele
+        let fit = entry.map { closestDistance(to: $0) }
+        let lo: Float = fit.map { $0 * 0.55 } ?? 18
+        let hi: Float = fit.map { max($0 * 1.6, 26) } ?? max(lo, maxDistance())
         distance = min(max(pinchStart / Float(max(g.scale, 0.05)), lo), hi)
         applyRig(animated: false)
     }
@@ -854,8 +950,10 @@ final class ForestCoordinator: NSObject {
 
     private static func makeTree(_ info: ForestTreeInfo) -> Entry {
         let b = TreeBuilder.build(info)
+        // o recorte entra antes de a árvore ir para a cena: o SceneKit nunca troca o programa dela
+        let materials = SeeThrough.attach(to: b.node)
         return Entry(info: info, node: b.node, canopy: b.canopy, top: b.top, radius: b.radius,
-                     windMaterials: b.windMaterials)
+                     windMaterials: b.windMaterials, materials: materials)
     }
 
     // MARK: Cenário
@@ -1144,4 +1242,6 @@ extension UIColor {
 extension EnvironmentValues {
     /// Liga para a floresta trocar de câmera e de luz sem animar.
     @Entry var forestInstant = false
+    /// O que cobre a cena: barra de cima, painel de baixo (em pé) ou coluna da direita (deitado).
+    @Entry var forestInsets = EdgeInsets()
 }

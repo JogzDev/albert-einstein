@@ -18,6 +18,9 @@ struct ForestTreeEditor: View {
     /// A mesma data na prévia e na árvore plantada: o que você vê é o que vai para a floresta.
     @State private var plantedAt = Date()
     @State private var confirmingDelete = false
+    @Environment(\.verticalSizeClass) private var verticalSize
+    /// Celular deitado: modelo girando à esquerda, opções à direita.
+    private var landscape: Bool { verticalSize == .compact }
 
     static let palette: [UInt32] = [
         0x5FB548, 0x2E8B57, 0x9ACD32, 0xF2B134, 0xE8743B, 0xD94A6A,
@@ -28,20 +31,34 @@ struct ForestTreeEditor: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    TreeLive3D(shape: shape, colorHex: color.hexValue, date: plantedAt)
-                        .frame(height: 200)
-                        .background(RadialGradient(colors: [color.opacity(0.22), .clear], center: .center,
-                                                   startRadius: 0, endRadius: 140))
-                        .accessibilityHidden(true)
-                    form
+            Group {
+                if landscape {
+                    HStack(spacing: 0) {
+                        preview
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // as opções rolam; o carrossel de formatos encosta na borda direita
+                        ScrollView {
+                            form(carousel: true)
+                                .padding(.leading, 8)
+                                .padding(.vertical, 12)
+                        }
+                        .scrollIndicators(.hidden)
+                        .scrollDismissesKeyboard(.interactively)
+                        .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            preview.frame(height: 200)
+                            form(carousel: false)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 16)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
             }
-            .scrollIndicators(.hidden)
-            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(editing == nil ? "Nova árvore" : "Editar árvore")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -63,8 +80,17 @@ struct ForestTreeEditor: View {
         }
     }
 
-    private var form: some View {
-        VStack(alignment: .leading, spacing: 20) {
+    private var preview: some View {
+        TreeLive3D(shape: shape, colorHex: color.hexValue, date: plantedAt)
+            .background(RadialGradient(colors: [color.opacity(0.22), .clear], center: .center,
+                                       startRadius: 0, endRadius: 140))
+            .accessibilityHidden(true)
+    }
+
+    /// Em pé os formatos ficam numa grade; deitado, num carrossel que sangra para a direita.
+    private func form(carousel: Bool) -> some View {
+        let edge: CGFloat = carousel ? 20 : 0     // margem direita de tudo, menos do carrossel
+        return VStack(alignment: .leading, spacing: 20) {
             TextField("Nome da árvore", text: $name,
                       prompt: Text("Nome da árvore (ex.: Família)").foregroundStyle(.white.opacity(0.4)))
                 .submitLabel(.done)
@@ -72,6 +98,7 @@ struct ForestTreeEditor: View {
                 .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .foregroundStyle(.white)
                 .accessibilityIdentifier("treeNameField")
+                .padding(.trailing, edge)
 
             section("Cor")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 8) {
@@ -89,32 +116,24 @@ struct ForestTreeEditor: View {
                     .accessibilityLabel("Cor \(index + 1)")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
-                ColorPicker("Outra cor", selection: $color, supportsOpacity: false)
-                    .labelsHidden()
-                    .frame(width: 44, height: 44)
             }
+            .padding(.trailing, edge)
 
             section("Formato")
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
-                ForEach(TreeShape.allCases) { choice in
-                    Button { shape = choice } label: {
-                        VStack(spacing: 6) {
-                            TreeShapeThumb(shape: choice, colorHex: color.hexValue, date: plantedAt)
-                                .frame(height: 84)
-                            Text(choice.name)
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.85))
-                        }
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(.white.opacity(choice == shape ? 0.12 : 0.04),
-                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(choice == shape ? Elo.leaf : .white.opacity(0.12),
-                                          lineWidth: choice == shape ? 2 : 1))
+            if carousel {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 12) {
+                        ForEach(TreeShape.allCases) { choice in shapeCard(choice).frame(width: 112) }
                     }
-                    .buttonStyle(EloRaisedPressStyle())
-                    .accessibilityAddTraits(choice == shape ? .isSelected : [])
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+                // o último card visível fica cortado na borda: dá para ver que desliza
+                .contentMargins(.trailing, 20, for: .scrollContent)
+                .ignoresSafeArea(.container, edges: .trailing)     // sangra até a beirada da tela
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
+                    ForEach(TreeShape.allCases) { choice in shapeCard(choice) }
                 }
             }
 
@@ -130,6 +149,7 @@ struct ForestTreeEditor: View {
             }
             .buttonStyle(EloRaisedPressStyle())
             .disabled(title.isEmpty)
+            .padding(.trailing, edge)
 
             if let editing, let onDelete {
                 // destrutiva no fim, separada do Salvar e sempre com confirmação
@@ -143,6 +163,7 @@ struct ForestTreeEditor: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 8)
+                .padding(.trailing, edge)
                 .confirmationDialog("Excluir esta árvore?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                     Button("Excluir árvore", role: .destructive) {
                         dismiss()
@@ -154,6 +175,27 @@ struct ForestTreeEditor: View {
                 }
             }
         }
+    }
+
+    private func shapeCard(_ choice: TreeShape) -> some View {
+        Button { shape = choice } label: {
+            VStack(spacing: 6) {
+                TreeShapeThumb(shape: choice, colorHex: color.hexValue, date: plantedAt)
+                    .frame(height: 84)
+                Text(choice.name)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(.white.opacity(choice == shape ? 0.12 : 0.04),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(choice == shape ? Elo.leaf : .white.opacity(0.12),
+                              lineWidth: choice == shape ? 2 : 1))
+        }
+        .buttonStyle(EloRaisedPressStyle())
+        .accessibilityAddTraits(choice == shape ? .isSelected : [])
     }
 
     private func section(_ title: String) -> some View {
