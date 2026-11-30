@@ -42,8 +42,9 @@ struct FusionPreview: View {
     @State private var couldNotPrepare = false
     @State private var airPlay = AirPlayPresentation()
     @State private var focus = FocusController()
-    /// Tela de abertura enquanto a rede é ensaiada escondida (ver `rehearseNetwork`).
+    /// Tela de abertura enquanto o renderizador da rede é preparado.
     @State private var warming = true
+    @State private var rehearsalTree: Tree?
     @State private var frameRequest: ForestFrameRequest? = ForestFrameRequest()
     // floresta: hora, tempo e som
     @AppStorage(AppSettings.appearanceKey) private var appearance = "clock"
@@ -178,7 +179,7 @@ struct FusionPreview: View {
     private var launchingForest: some View {
         forest
             // no ensaio escondido a câmera pula direto, sem animação: nada se move quando a tela de abertura sai
-            .environment(\.forestInstant, warming)
+            .environment(\.forestInstant, warming || frameRequest?.waitsForSelectedTree == false)
             .overlay { launchCover }
     }
 
@@ -200,13 +201,14 @@ struct FusionPreview: View {
             let hub = albumHub ?? AlbumNetworkHub(
                 position: CGPoint(x: visible.midX, y: visible.minY + FusionAlbumPreview.headerHeight + 44), diameter: 63
             )
+            let nightTree = openedAlbum?.tree ?? rehearsalTree
             ZStack {
                 ForestSceneView(
                     trees: trees.enumerated().map { ForestTreeInfo(tree: $0.element, index: $0.offset) },
                     selectedID: selectedTree?.persistentModelID, drop: drop,
-                    nightID: openedAlbum?.tree?.persistentModelID, hubInWindow: hub.position,
+                    nightID: nightTree?.persistentModelID, hubInWindow: hub.position,
                     hubDiameter: hub.diameter, isInFocus: forestInFocus,
-                    network: openedAlbum == nil ? nil : focus.scene,
+                    network: nightTree == nil ? nil : focus.scene,
                     light: light, weather: weather,
                     animates: phase == .active && !planting && !creating && panel == nil && !albumObscured && fallenPhoto == nil,
                     onSelect: { id in select(trees.first { $0.persistentModelID == id }) },
@@ -504,30 +506,26 @@ struct FusionPreview: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { openedAlbum = album }
     }
 
-    /// Na primeira rede aberta em cada uso do app o SceneKit descarta os shaders e desenha um ou dois
-    /// quadros em magenta. Da segunda vez em diante não acontece. Por isso, atrás da tela de abertura,
-    /// a primeira rede é aberta e fechada uma vez, escondida, e a abertura de verdade já sai limpa.
+    /// Prepara os shaders do SceneKit atrás da tela de abertura, sem carregar fotos ou examinar um álbum.
     private func rehearseNetwork() async {
         defer { withAnimation(.easeOut(duration: 0.35)) { warming = false } }
-        guard warming, openedAlbum == nil, !standaloneDemo, !couldNotPrepare,
-              let album = trees.lazy.flatMap(\.albums).first(where: { !$0.photos.isEmpty })
-                ?? trees.lazy.flatMap(\.albums).first else { return }
+        guard warming, openedAlbum == nil, !standaloneDemo, !couldNotPrepare, let tree = trees.first else { return }
         var still = Transaction()
         still.disablesAnimations = true
         // a cena precisa já ter tamanho para montar a rede
-        try? await Task.sleep(for: .milliseconds(350))
-        withTransaction(still) { openedAlbum = album }
-        try? await Task.sleep(for: .milliseconds(600))
-        guard openedAlbum === album else { return }
+        guard (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
         withTransaction(still) {
-            focus.close()
-            albumHub = nil
-            forestInFocus = false
-            albumObscured = false
-            openedAlbum = nil
+            focus.show(FocusData())
+            rehearsalTree = tree
         }
-        // um ou dois quadros da floresta já de volta, antes de a tela de abertura sumir
-        try? await Task.sleep(for: .milliseconds(200))
+        defer {
+            withTransaction(still) {
+                rehearsalTree = nil
+                focus.close()
+                if !Task.isCancelled { frameRequest = ForestFrameRequest() }
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(600))
     }
 
     private func closeAlbum() {

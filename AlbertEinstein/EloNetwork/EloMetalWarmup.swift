@@ -5,13 +5,10 @@ import QuartzCore
 /// shaders do Metal (MTLCompilerService) a gerar o código da GPU, e isso leva centenas de ms.
 nonisolated struct EloFlowPipelines {
     let compute: MTLComputePipelineState
-    let skeleton: MTLRenderPipelineState
     let particle: MTLRenderPipelineState
     let glow: MTLRenderPipelineState
     let blur: MTLRenderPipelineState
     let composite: MTLRenderPipelineState
-    /// Rastro de luz: soma o brilho atual ao que já estava, que vai apagando (cor de mistura).
-    let trail: MTLRenderPipelineState
     /// Luz dos ramos (faixas largas ao longo de cada ramo), para acender a grama.
     let branchLight: MTLRenderPipelineState
 
@@ -41,24 +38,10 @@ nonisolated struct EloFlowPipelines {
 
         return EloFlowPipelines(
             compute: try device.makeComputePipelineState(function: fn),
-            skeleton: try make("elo_skeletonVertex", "elo_skeletonFragment", hdrFormat, additive: true),
             particle: try make("elo_particleVertex", "elo_particleFragment", hdrFormat, additive: true),
             glow: try make("elo_glowVertex", "elo_glowFragment", hdrFormat, additive: true),
             blur: try make("elo_fsVertex", "elo_blurFragment", hdrFormat, additive: false),
             composite: try make("elo_fsVertex", "elo_compositeFragment", screenFormat, additive: false),
-            trail: try {
-                let d = MTLRenderPipelineDescriptor()
-                d.vertexFunction = lib.makeFunction(name: "elo_fsVertex")
-                d.fragmentFunction = lib.makeFunction(name: "elo_blurFragment")
-                let ca = d.colorAttachments[0]!
-                ca.pixelFormat = hdrFormat
-                ca.isBlendingEnabled = true
-                ca.sourceRGBBlendFactor = .one
-                ca.destinationRGBBlendFactor = .blendColor     // o que já estava × fator de apagar
-                ca.sourceAlphaBlendFactor = .one
-                ca.destinationAlphaBlendFactor = .zero
-                return try device.makeRenderPipelineState(descriptor: d)
-            }(),
             branchLight: try make("elo_branchLightVertex", "elo_branchLightFragment", hdrFormat, additive: true))
     }
 }

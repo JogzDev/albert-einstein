@@ -86,9 +86,11 @@ nonisolated final class EloFlowRenderer {
         let pStride = MemoryLayout<EloGPUParticle>.stride
         guard let pbuf = device.makeBuffer(length: pStride * maxParticles, options: .storageModeShared) else { return nil }
         let pp = pbuf.contents().bindMemory(to: EloGPUParticle.self, capacity: maxParticles)
+        // The shader hashes the seeds, so a single random offset suffices for the whole buffer.
+        let seed = UInt32.random(in: 0...UInt32.max)
         for i in 0..<maxParticles {
             var p = EloGPUParticle()
-            p.seed = UInt32.random(in: 1...UInt32.max)
+            p.seed = seed &+ UInt32(i)
             pp[i] = p
         }
         particleBuffer = pbuf
@@ -104,28 +106,32 @@ nonisolated final class EloFlowRenderer {
         }
     }
 
-    private func makeTarget(_ w: Int, _ h: Int) -> MTLTexture {
+    private func makeTarget(_ w: Int, _ h: Int) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float,
                                                          width: max(w, 1), height: max(h, 1),
                                                          mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .private
-        return device.makeTexture(descriptor: d)!
+        return device.makeTexture(descriptor: d)
     }
 
-    private func rebuildTargets(width: Int, height: Int) {
-        guard width > 1, height > 1 else { return }
-        sceneTex = makeTarget(width, height)
-        bloomA = []
-        bloomB = []
+    private func rebuildTargets(width: Int, height: Int) -> Bool {
+        guard width > 1, height > 1, let target = makeTarget(width, height) else { return false }
+        var nextA: [MTLTexture] = []
+        var nextB: [MTLTexture] = []
         var w = width, h = height
         for i in 0..<3 {
             let f = i == 0 ? 3 : 2
             w = max(w / f, 1)
             h = max(h / f, 1)
-            bloomA.append(makeTarget(w, h))
-            bloomB.append(makeTarget(w, h))
+            guard let a = makeTarget(w, h), let b = makeTarget(w, h) else { return false }
+            nextA.append(a)
+            nextB.append(b)
         }
+        sceneTex = target
+        bloomA = nextA
+        bloomB = nextB
+        return true
     }
 
     // MARK: Thread principal
@@ -192,8 +198,8 @@ nonisolated final class EloFlowRenderer {
         guard let cb = queue.makeCommandBuffer() else { release(); return }
         cb.addCompletedHandler { _ in release() }
 
-        if sceneTex == nil || sceneTex!.width != output.width || sceneTex!.height != output.height {
-            rebuildTargets(width: output.width, height: output.height)
+        if sceneTex?.width != output.width || sceneTex?.height != output.height {
+            guard rebuildTargets(width: output.width, height: output.height) else { cb.commit(); return }
         }
         guard let sceneTex else { cb.commit(); return }
         var u = f.u

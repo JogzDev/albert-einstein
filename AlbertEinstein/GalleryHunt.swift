@@ -124,7 +124,7 @@ final class GalleryHunt {
         checked = 0
         total = 0
         backgroundTask = background
-        let work = Task {
+        let work = Task(priority: .utility) {
             do {
                 try await scan(in: context, progress: background?.progress)
             } catch is CancellationError {
