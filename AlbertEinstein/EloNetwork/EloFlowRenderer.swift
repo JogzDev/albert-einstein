@@ -142,6 +142,10 @@ nonisolated final class EloFlowRenderer {
         let dt = Float(min(max(now - lastTime, 1.0 / 240.0), 1.0 / 20.0))
         lastTime = now
         time += dt
+        if viewSize.x > 1, viewSize.y > 1,
+           (scene.viewSize.x > scene.viewSize.y) != (viewSize.x > viewSize.y) {
+            scene.autoFit = true
+        }
         scene.viewSize = viewSize
         scene.update(dt: dt)
 

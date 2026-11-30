@@ -71,24 +71,27 @@ final class FocusController {
     @ObservationIgnored private(set) var personNodes: [String: Int] = [:]
     /// Tamanho da cena só com a árvore e as pessoas.
     @ObservationIgnored private var base: (nodes: Int, links: Int, positions: [SIMD2<Float>])?
-    @ObservationIgnored private var fitTask: Task<Void, Never>?
-
-    /// Espaço coberto no topo e no pé da tela, em pontos.
-    private static let topSpace: Float = 150
-    /// Embaixo: só a alça com o painel recolhido; o painel inteiro quando aberto.
-    private var bottomSpace: Float { panelOpen ? (phase == .choosing ? 260 : 150) : 70 }
-    /// O painel de pessoas (ou dos resultados) está aberto pela alça?
-    var panelOpen = false {
+    var isLandscape = false {
         didSet {
-            guard panelOpen != oldValue, let scene else { return }
+            guard isLandscape != oldValue, let scene else { return }
             fit(scene)
         }
     }
-    /// Largura da coluna de controles à direita (celular deitado); 0 em pé.
-    var sidePanel: Float = 0 {
-        didSet {
-            guard sidePanel != oldValue, let scene else { return }
-            fit(scene)
+
+    private(set) var moving = false
+    @ObservationIgnored private var lastMove = ContinuousClock.now
+    @ObservationIgnored private var movingTask: Task<Void, Never>?
+
+    func networkMoved() {
+        lastMove = .now
+        guard !moving else { return }
+        moving = true
+        movingTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let wait = Duration.seconds(1.5) - (ContinuousClock.now - self.lastMove)
+                if wait <= .zero { self.moving = false; return }
+                try? await Task.sleep(for: wait)
+            }
         }
     }
 
@@ -126,9 +129,9 @@ final class FocusController {
     }
 
     func close() {
-        fitTask?.cancel()
+        movingTask?.cancel()
+        moving = false
         scene = nil
-        panelOpen = false       // cada rede abre limpa, com o painel recolhido
         data = FocusData()
         sharedPhotos = [:]
         faces = [:]
@@ -141,34 +144,14 @@ final class FocusController {
     }
 
     private func grow(_ s: MemoryScene) {
-        s.anchorCore = true
-        s.autoFit = true
+        fit(s)
         s.snapFit = true
-        s.coreLift = 0
-        s.insetRight = sidePanel
         s.replayGrowth(after: 0.25)
-        // nasce com a árvore no meio; com a câmera já presa a ela, a rede sobe para caber nos controles
-        fitTask?.cancel()
-        fitTask = Task { [weak self, weak s] in
-            try? await Task.sleep(for: .seconds(2.8))
-            guard !Task.isCancelled, let self, let s, s === self.scene else { return }
-            self.fit(s)
-        }
-    }
-
-    /// O celular girou: o espaço livre mudou, a rede se reenquadra.
-    func refit() {
-        guard let scene else { return }
-        fit(scene)
     }
 
     private func fit(_ s: MemoryScene) {
-        // deitado (tela baixa), os controles ficam na coluna ou recolhidos na alça da direita:
-        // em cima só o título, embaixo quase nada
-        let lying = sidePanel > 0 || s.viewSize.y < 520
-        s.insetTop = lying ? 70 : Self.topSpace
-        s.insetBottom = lying ? 20 : bottomSpace
-        s.insetRight = sidePanel
+        s.insetTop = isLandscape ? 70 : 150
+        s.insetBottom = isLandscape ? 70 : 100
         s.coreLift = max(0, (s.insetBottom - s.insetTop) / 2)
         s.anchorCore = phase == .choosing
         s.autoFit = true
@@ -201,8 +184,8 @@ final class FocusController {
     func confirm() {
         let photos = resultPhotos
         guard !photos.isEmpty, !switching, let s = scene else { return }
-        fitTask?.cancel()
         phase = .results
+        networkMoved()
         clearHighlight(s)
         addPhotos(photos, for: Set(selected), to: s)
         setFocus(on: true, s)
@@ -214,6 +197,7 @@ final class FocusController {
     func backToChoosing() {
         guard phase == .results, !switching, let s = scene else { return }
         phase = .choosing
+        networkMoved()
         clearHighlight(s)
         if let base {
             s.endDrag()
