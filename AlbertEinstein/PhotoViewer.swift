@@ -8,7 +8,7 @@ import UIKit
 struct PhotoEditing {
     /// O aviso da confirmação (a foto fica na Galeria; quem só aparece nela sai da rede).
     let warning: (Set<String>) -> String
-    let remove: (Set<String>) -> Void
+    let remove: (_ ids: Set<String>, _ showUndoInAlbum: Bool) -> Void
     /// Troca a primeira pela segunda (id da Galeria); falso se a nova não servir.
     let replace: (String, String) -> Bool
     let date: (String) -> Date?
@@ -186,9 +186,10 @@ struct PhotoViewer: View {
     private func removeCurrent() {
         guard let editing, let index = ids.firstIndex(of: currentID) else { return }
         let id = currentID
-        editing.remove([id])
+        let closesViewer = ids.count == 1
+        editing.remove([id], closesViewer)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        if ids.count == 1 { return close() }
+        if closesViewer { return close() }
         ids.remove(at: index)
         currentID = ids[min(index, ids.count - 1)]
         removed = (id, index)

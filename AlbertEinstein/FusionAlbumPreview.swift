@@ -533,7 +533,10 @@ struct FusionAlbumPreview: View {
     private var photoEditing: PhotoEditing {
         PhotoEditing(
             warning: { FusionAlbumActions.removalMessage($0, in: album) },
-            remove: { actions.removePhotos($0, from: album) },
+            remove: { ids, showUndoInAlbum in
+                actions.removePhotos(ids, from: album)
+                if showUndoInAlbum { undoNotice = UUID() }
+            },
             replace: { actions.replacePhoto($0, with: $1, in: album) },
             date: { id in album.photos.first { $0.localIdentifier == id }?.date }
         )
