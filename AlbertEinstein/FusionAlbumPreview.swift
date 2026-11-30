@@ -292,6 +292,10 @@ struct FusionAlbumPreview: View {
             // a tela nova só chega à cena no próximo quadro: reenquadra logo depois
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focus.refit() }
         }
+        // a mesma tela em pé e deitado: ao girar, as margens mudam e a rede se reenquadra
+        .onChange(of: landscape) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focus.refit() }
+        }
     }
 
     /// Aviso discreto, só enquanto há algo a dizer: a análise em andamento, ou ninguém nomeado ainda.

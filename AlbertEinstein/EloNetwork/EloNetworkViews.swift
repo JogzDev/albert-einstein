@@ -365,6 +365,7 @@ struct FocusSearchBar: View {
     @State private var typing = false
     @FocusState private var fieldFocused: Bool
     @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var width: CGFloat = 0
 
     var body: some View {
         Group {
@@ -393,6 +394,10 @@ struct FocusSearchBar: View {
                     if focus.phase == .choosing, !focus.people.isEmpty { searchButton }
                     // a fileira para antes do botão da direita, esfumaçando; some enquanto a rede é mexida
                     balls(compact: true)
+                        // deitado, a fileira vai só até pouco antes do meio da tela
+                        .frame(maxWidth: verticalSize == .compact ? max(width / 2 - 56 - 10 - 24, 80) : .infinity,
+                               alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .opacity(focus.moving ? 0 : 1)
                         .allowsHitTesting(!focus.moving)
                         .animation(.easeInOut(duration: 0.35), value: focus.moving)
@@ -400,6 +405,7 @@ struct FocusSearchBar: View {
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .animation(.snappy, value: typing)
         .animation(.snappy, value: query.isEmpty)
         .animation(.snappy, value: focus.selected)
